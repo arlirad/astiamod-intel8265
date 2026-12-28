@@ -127,12 +127,13 @@ namespace {
 
         check(dma.allocations == 3,
               "both CPUs load their sections and stop at the paging separator");
-        check(hardware.status_log_count == 5, "five load-status updates");
-        check(hardware.status_log[0] == 0x1, "CPU1 first section bit");
-        check(hardware.status_log[1] == 0x3, "CPU1 mask accumulates");
-        check(hardware.status_log[2] == 0xffff, "CPU1 status is sealed");
-        check(hardware.status_log[3] == 0x1ffff, "CPU2 shifts into the upper half");
-        check(hardware.status_log[4] == 0xffffffff, "CPU2 status is sealed");
+        check(hardware.status_log_count == 6, "six load-status updates");
+        check(hardware.status_log[0] == 0x0, "status cleared before loading");
+        check(hardware.status_log[1] == 0x1, "CPU1 first section bit");
+        check(hardware.status_log[2] == 0x3, "CPU1 mask accumulates");
+        check(hardware.status_log[3] == 0xffff, "CPU1 status is sealed");
+        check(hardware.status_log[4] == 0x1ffff, "CPU2 shifts into the upper half");
+        check(hardware.status_log[5] == 0xffffffff, "CPU2 status is sealed");
     }
 
     void test_chunking() {

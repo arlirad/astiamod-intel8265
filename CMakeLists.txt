@@ -71,6 +71,7 @@ astia_add_host_unit(
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/firmware_loader_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/firmware_loader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/transport.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/log_stub.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/firmware_loader.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/firmware.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/transport.hpp
@@ -92,6 +93,7 @@ astia_add_host_unit(
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rx_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rx.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/transport.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/log_stub.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rx.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/transport.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/platform.hpp
@@ -111,6 +113,7 @@ astia_add_host_unit(
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/tx_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/tx.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/transport.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/log_stub.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tx.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/transport.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/platform.hpp
