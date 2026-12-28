@@ -99,7 +99,7 @@ namespace astia::intel8265 {
     bool build_phy_db_cmd(u16 type, span<const u8> data, u8* out, usz capacity,
                           usz& length);
 
-    inline constexpr usz phy_db_section_max = 6;
+    inline constexpr usz phy_db_section_max = 24;
     inline constexpr usz nvm_section_max    = 8;
 
     struct phy_db_section {

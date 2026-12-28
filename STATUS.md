@@ -1244,3 +1244,98 @@
   bytes), and send() silently refused anything above the old slot, which
   is why the runtime PHY DB replay only ever transmitted the 36-byte
   type-1 section.  The tx unit's fake DMA storage is now static (16 MB).
+- MILESTONE: the payload-slot fix unblocks init calibration.  With the
+  host NVM read skipped, TX_ANT and PHY_CFG are served, the antenna-mask
+  check passes, and the init image sends the full PHY DB notification set
+  (cmd 6b: CFG 36 bytes with 0x1b8e00d3 - exactly GT's captured d3 00 8e
+  1b - then 8 TXP sections of 2056 and 7 PAPD sections of 1552 bytes)
+  followed by INIT_COMPLETE (cmd 4).  "init wait complete=1".
+- The module split also works on hardware: mod/wifi.km rc=0 and
+  mod/intel8265.km rc=0 - inter-module linking resolves the 8265 driver's
+  imports from the wifi module at boot.
+- Remaining blocker: the runtime after handoff.  With the full stop and
+  restart (dma=1 master=1, D3hot cycle) the runtime image uploads but
+  never signals ALIVE.  Next: debug the runtime warm start now that init
+  genuinely completes.
+- Warm-start lead checked: our loader writes only FH_UCODE_LOAD_STATUS
+  (0x1af0), while iwlwifi's 8000 path also writes UREG_UCODE_LOAD_STATUS
+  (0xa05c40, "cleared after MAC reset").  A literal 0xa05c40 does not
+  appear in either the init or the runtime image, so the uCode does not
+  reference it directly - the lead is weak unless it is reached via
+  mlo+offset.
+- WARM-START FIXED: the hand-off start never re-applied SCD_GP_CTRL
+  (AUTO_ACTIVE | ENABLE_31Q) after the stop's D3hot cycle, which resets
+  the SCD block.  Re-applying it exactly like the cold startup makes the
+  runtime reach ALIVE after a completed init (runtime alive status=cafe,
+  dram=1f8040).  Working combination: run_init_stage=true,
+  read_init_nvm=false, run_handoff_stop=true.
+- With the runtime ALIVE, the GT PHY DB replay is accepted for the CFG,
+  CALIB_NCH and all 7 PAPD sections and the first 2 TXP sections; the
+  third TXP (group 5) gets no reply, the runtime records error 0x2b12,
+  and PHY_CFG after it is unserved.  Next: why the TXP processing stops.
+- Runtime PHY_DB handler (0x36140, table entry for 0x6c) decoded:
+  CFG reads 36 bytes to 0x80b844; CALIB_NCH 4 bytes; PAPD reads
+  0x610/0x564 bytes into a buffer from FUN_2b5b8; TXP takes `space` from
+  the first word, stores into a strided table at 0x80d098 + (7-space)*0x200
+  (space 0 is truncated to 0x4cc bytes, others 0x800), runs FUN_25994 per
+  section, and calls FUN_4621c when space == 7.  The space=0 write range
+  0x80e098..0x80e563 overlaps the 0x80e554 workspace.  Error id 0x2b12 is
+  computed (no immediate), and the record again shows ilink1 = 0x3ad66
+  (halt loop), so it is opaque.  Next variants: reverse TXP order, skip
+  TXP groups >= 2, and feed the runtime OUR init's notifications
+  (requires raising the 6-section stash cap and copying the data).
+- Following the runtime PHY DB programming chain: FUN_25994 ->
+  FUN_23348 (FUN_479d8/47a5c/47b08) and FUN_2336c, which copies 8 words
+  per entry into a hardware table at 0xa35600 + index*0x20.  A faulting
+  write there would produce exactly the opaque exception we see on TXP
+  group 2.  Next: check whether 0xa35600 is readable/writable from the
+  host after the stall and which index group 2 uses.
+- Live PHY DB replay works: collecting our own init's 17 notifications
+  (owned 64 KiB collector, phy_db_section_max raised to 24) and replaying
+  them ascending by type/space on the runtime gives "live phy db
+  sections=17 sent=17", MCC replies, and an all-zero runtime error table.
+  The earlier TXP mismatch was indeed GT-vs-this-boot validation data.
+- PHY_CFG after the live replay still asserts with id 0x71 (same opaque
+  record).  All nine PHY_CFG callbacks were created and decompiled: none
+  references the assert path directly, so 0x71 comes from their callees.
+- PHY_CFG FIXED: the runtime (REGULAR) image needs its own default
+  calibration tuple {phy_cfg=0x330018, flow=0x088e10db, event=0x0b02909b}
+  (from the firmware's DEF_CALIB TLV index 0), not the INIT tuple
+  {0x1b8e00db, 0}.  With that tuple AND proactive FW_PAGING_BLOCK after
+  RT ALIVE, the complete runtime start is clean: ALIVE, paging, SMEM,
+  SF, TX_ANT, live PHY DB (17/17), PHY_CFG, MCC - post-phy error table
+  all zeros, radio published.  (The two changes were made together; the
+  tuple alone is the leading candidate since paging had replied cleanly.)
+- Interface-sequence engine on the now-clean runtime: 2 steps complete
+  (previously 0), then FW_PAGING_BLOCK is skipped (needs the dynamic
+  paging payload) and the next step times out (engine state 3).  Next:
+  teach the engine to send the real paging block, then identify the
+  following command that times out.
+- Engine owning the whole sequence does not work: its captured order sends
+  FW_PAGING_BLOCK too late (after TX_ANT/PHY_CFG), and the runtime ignores
+  it (no reply), then SHARED_MEM_CFG duplicates also time out.  The manual
+  startup (proactive paging right after ALIVE, then SMEM/SF/TX_ANT/live
+  PHY DB/PHY_CFG) remains the working configuration; the engine should
+  only replay the interface part after it.
+- Engine interface replay after the working startup: 10-12 steps complete
+  (TX_ANT, PHY_CFG, paging, SMEM, SF, MCC, LEDs, ...), then MAC_CONTEXT
+  (cmd 0x28, group 1) gets no reply.  The payload fields (id_and_color,
+  mac_type, filter flags, rates) must match what the FW validates; the
+  next step is to derive them exactly from iwlwifi's mac-ctxt.c.
+- MAC_CONTEXT (0x28, group 1) with mac_type=FW_MAC_TYPE_BSS_STA(5),
+  filter_flags=0x44 (ACCEPT_GRP|IN_BEACON), id 0, tsf 0, GT MAC address,
+  broadcast bssid: still no reply from the runtime.  The 10 preceding
+  interface steps all replied (PHY_DB, PHY_CFG, MCC, 0x9b, 0x1d, 0x18,
+  0x4/0x4, 0x3/0x4, 0xee, 0x77, 0xc, 0x48 x2).  Rather than guess one
+  field per hardware run, re-capture GT's exact MAC_CONTEXT payload (the
+  raw trace page was lost with the host restart) - that also yields every
+  other dynamic payload at once.
+- MAC_CONTEXT ACCEPTED: GT's exact captured payloads (embedded as
+  mac_ctx_captures: ADD, ADD, MODIFY with EDCA parameters) get replies
+  from the runtime, and the engine completes the interface sequence
+  (state=2, completed=15).  Guessed fields were wrong in several places
+  (action=1 for the first contexts, bssid all zero, cck/ofdm rates
+  0x0f/0x15, per-AC cw_min 1/2/4/8) - the capture settled them.
+- The GT hcmd trace re-capture (43 commands with full payloads) is the
+  authoritative source for every dynamic interface payload; the raw page
+  is in /tmp/gt-console.log on tymkgurl until the next cleanup.

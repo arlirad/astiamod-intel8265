@@ -20,6 +20,66 @@ namespace {
 } // namespace
 
 namespace astia::intel8265 {
+
+    namespace {
+        /// Owns the init image's NVM/PHY DB notifications across the hand-off:
+        /// the RX scratch is reused per frame, and the runtime boot needs the
+        /// bytes after the init uCode is gone.  Kept at file scope because it
+        /// carries a 64 KiB backing store.
+        calibration_collector calibration_store;
+
+        // MAC_CONTEXT 0, captured from stock iwlwifi (GT).
+        constexpr u8 mac_ctx_capture_0[] = {
+            0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x0f, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        };
+
+        // MAC_CONTEXT 1, captured from stock iwlwifi (GT).
+        constexpr u8 mac_ctx_capture_1[] = {
+            0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x0f, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        };
+
+        // MAC_CONTEXT 2, captured from stock iwlwifi (GT).
+        constexpr u8 mac_ctx_capture_2[] = {
+            0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x0f, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03,
+            0x02, 0x01, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03, 0x02, 0x02, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03,
+            0x02, 0x04, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03, 0x02, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        };
+        struct mac_ctx_capture {
+            const u8* data = nullptr;
+            usz       size = 0;
+        };
+
+        constexpr mac_ctx_capture mac_ctx_captures[] = {
+            {mac_ctx_capture_0, sizeof mac_ctx_capture_0},
+            {mac_ctx_capture_1, sizeof mac_ctx_capture_1},
+            {mac_ctx_capture_2, sizeof mac_ctx_capture_2},
+        };
+    } // namespace
     namespace {
         constexpr astia::u16 intel_vendor  = 0x8086;
         constexpr astia::u16 wireless_8265 = 0x24fd;
@@ -283,7 +343,7 @@ namespace astia::intel8265 {
         // Variant: skip the init stage entirely and let the ground-truth
         // iwlwifi init (run before this VM) leave the device state that the
         // runtime image expects.
-        constexpr bool run_init_stage = false;
+        constexpr bool run_init_stage = true;
 
         if constexpr (run_init_stage) {
         // Stage one: boot the INIT image, like iwlmvm's first
@@ -548,7 +608,7 @@ namespace astia::intel8265 {
             const span<u8> section_data(static_cast<u8*>(_nvm_data.data()),
                                         _nvm_data.pages() * astia::mm::heap::page_bytes);
 
-            const u16 sections[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+            const u16 sections[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 
             {
                 for (u32 scan = 0x80de00; scan < 0x80e200; scan += 0x100) {
@@ -732,7 +792,7 @@ namespace astia::intel8265 {
             if (calibration.phy_cfg != 0)
                 build_phy_config_from_calibration(calibration, mvm_command);
             else
-                build_phy_cfg_cmd(0x330018, 0x1b8e00db, 0x0, mvm_command);
+                build_phy_cfg_cmd(0x330018, 0x088e10db, 0x0b02909b, mvm_command);
 
             logs::info("init phy cfg=%x flow=%x event=%x stash=%d",
                        static_cast<unsigned>(calibration.phy_cfg),
@@ -761,6 +821,13 @@ namespace astia::intel8265 {
             for (u32 waited = 0; waited < 8000000 && !init_complete; waited += 2000) {
                 while (_rx.next_frame(scratch, notification)) {
                     log_notification(notification);
+
+                    // Keep an owned copy of the PHY DB sections: the
+                    // runtime boot after the hand-off needs them.
+                    (void) calibration_store.on_notification(
+                        notification.cmd, notification.group,
+                        span<const u8>(notification.payload,
+                                       notification.payload_length));
 
                     if (notification.cmd == 0x4 && notification.group == 0)
                         init_complete = true;
@@ -804,6 +871,11 @@ namespace astia::intel8265 {
                     }
                 }
             }
+            logs::info("pdwin %x %x %x %x",
+                       static_cast<unsigned>(_link.read_prph(0xa35600)),
+                       static_cast<unsigned>(_link.read_prph(0xa35604)),
+                       static_cast<unsigned>(_link.read_prph(0xa35608)),
+                       static_cast<unsigned>(_link.read_prph(0xa3560c)));
             logs::info("stall mon ctl=%x base=%x end=%x wr=%x cyc=%x",
                        static_cast<unsigned>(_link.read_prph(0xa03c00)),
                        static_cast<unsigned>(_link.read_prph(0xa03c1c)),
@@ -904,7 +976,7 @@ namespace astia::intel8265 {
         // and the MAC exactly like iwlwifi's iwl_trans_stop_device, and the
         // D3hot-to-D0 cycle performs the device-level reset that re-arms the
         // embedded CPU, which a MAC software reset alone does not.
-        constexpr bool run_handoff_stop = false;
+        constexpr bool run_handoff_stop = true;
 
         if constexpr (run_handoff_stop) {
         _link.write(csr_int_mask, 0);
@@ -1001,6 +1073,16 @@ namespace astia::intel8265 {
 
             co_return -EIO;
         }
+
+        // The stop's D3hot cycle resets the SCD block; re-apply the
+        // scheduler configuration exactly like the cold startup does after
+        // keep-warm.  Missing this left the runtime unable to fetch.
+        if (_link.grab_nic_access()) {
+            _link.write_prph(scd_gp_ctrl, _link.read_prph(scd_gp_ctrl) |
+                                              scd_gp_ctrl_auto_active |
+                                              scd_gp_ctrl_enable_31q);
+            _link.release_nic_access();
+        }
         }
 
         _link.enable_fw_load();
@@ -1038,6 +1120,15 @@ namespace astia::intel8265 {
 
             log_device_state("runtime timeout");
             log_scd_state("runtime timeout");
+
+            // The runtime error table lives at a fixed address seen in cold
+            // boots (0x811a94): an early assert would be recorded there.
+            // Re-power the MAC like the init no-alive path does.
+            (void) _link.prepare_card_hw();
+            (void) _link.apm_init();
+            (void) _link.prepare_card_hw();
+
+            dump_error_table("rt-noalive", 0x811a94);
             detach();
 
             co_return -EIO;
@@ -1079,7 +1170,7 @@ namespace astia::intel8265 {
 
         // Variant: SF_CFG is part of iwlmvm's pre-PHY_DB order (after
         // shared-mem config); the runtime may need it before PHY_DB.
-        constexpr bool send_sf_cfg = false;
+        constexpr bool send_sf_cfg = true;
 
         if constexpr (send_sf_cfg) {
             const bool sf = send_mvm_command(hcmd_sf_cfg, 0x1, default_sf_cfg());
@@ -1189,7 +1280,7 @@ namespace astia::intel8265 {
         // Paging blocks are sent on demand when the firmware requests a
         // page; sending them proactively makes the runtime uCode assert
         // (error id 0x71) and stops the command queue.
-        constexpr bool send_runtime_paging = false;
+        constexpr bool send_runtime_paging = true;
 
         if constexpr (send_runtime_paging) {
             if (parsed.paging_size != 0)
@@ -1203,12 +1294,14 @@ namespace astia::intel8265 {
         // Boot-phase command order captured from iwlwifi: TX_ANT,
         // PHY_CONFIGURATION, MCC.  SHARED_MEM_CFG belongs to the later
         // interface-start phase.
-        constexpr bool send_shared_mem = false;
+        constexpr bool send_shared_mem = true;
 
         if constexpr (send_shared_mem)
             (void) send_mvm_command(hcmd_shared_mem, group_shared_mem, span<const u8>());
 
-        {
+        constexpr bool manual_startup = true;
+
+        if constexpr (manual_startup) {
             u8 mvm_command[32];
 
             build_tx_ant_cmd(3, mvm_command);
@@ -1226,8 +1319,23 @@ namespace astia::intel8265 {
             if constexpr (replay_gt_phy_db) {
                 u8 phy_db_cmd[phy_db_header_bytes + 2064];
 
+                // Variant: -1 sends every section; otherwise only TXP
+                // sections whose `space` field matches are replayed.
+                constexpr int txp_space_only = -1;
+
                 for (const gt_phy_db::section& section : gt_phy_db::sections) {
                     usz phy_db_length = 0;
+
+                    if (section.type == 5 && txp_space_only >= 0 &&
+                        section.size >= 4) {
+                        const u32 space = static_cast<u32>(section.data[0]) |
+                                          static_cast<u32>(section.data[1]) << 8 |
+                                          static_cast<u32>(section.data[2]) << 16 |
+                                          static_cast<u32>(section.data[3]) << 24;
+
+                        if (space != static_cast<u32>(txp_space_only))
+                            continue;
+                    }
 
                     if (!build_phy_db_cmd(section.type,
                                           span<const u8>(section.data, section.size),
@@ -1250,13 +1358,77 @@ namespace astia::intel8265 {
             // then no further command replies) unless the init image produced
             // the PHY state it validates; it stays off in the standalone
             // runtime.  GT's captured payload is (0x330018, 0x1b8e00db, 0).
-            constexpr bool send_phy_cfg = false;
+            // Replay this boot's own PHY DB.  iwlwifi sends the sections
+            // ascending by id while the init image reports them
+            // descending, so sort by the first data word within a type.
+            constexpr bool replay_live_phy_db = true;
+
+            if constexpr (replay_live_phy_db) {
+                static u8 phy_db_cmd[phy_db_header_bytes + 0x1000];
+
+                const mvm_calibration& collected = calibration_store.calibration();
+
+                bool      replayed[phy_db_section_max]{};
+                const u16 ordered_types[4] = {1, 2, 4, 5};
+                usz       sent_count       = 0;
+
+                for (u16 type : ordered_types) {
+                    const bool channel_group = type >= 4;
+                    const u32  passes        = channel_group ? 0x40 : 1;
+
+                    for (u32 slot = 0; slot < passes; ++slot) {
+                        for (usz index = 0; index < collected.section_count; ++index) {
+                            if (replayed[index] || collected.sections[index].type != type)
+                                continue;
+
+                            const span<const u8> data = collected.sections[index].data;
+                            u32                  first = 0;
+
+                            if (channel_group && data.size() >= 4)
+                                first = static_cast<u32>(data[0]) |
+                                        static_cast<u32>(data[1]) << 8 |
+                                        static_cast<u32>(data[2]) << 16 |
+                                        static_cast<u32>(data[3]) << 24;
+
+                            if (channel_group && first != slot)
+                                continue;
+
+                            replayed[index] = true;
+
+                            usz length = 0;
+
+                            if (!build_phy_db_cmd(type, data, phy_db_cmd,
+                                                  sizeof phy_db_cmd, length))
+                                continue;
+
+                            if (send_mvm_command(hcmd_phy_db, 0x1,
+                                                 span<const u8>(phy_db_cmd, length)))
+                                ++sent_count;
+                            else
+                                logs::error("live phy db type=%u failed",
+                                            static_cast<unsigned>(type));
+                            astia::log::flush();
+                        }
+                    }
+                }
+
+                logs::info("live phy db sections=%u sent=%u",
+                           static_cast<unsigned>(collected.section_count),
+                           static_cast<unsigned>(sent_count));
+                astia::log::flush();
+            }
+
+            constexpr bool send_phy_cfg = true;
+
+            constexpr bool phy_cfg_zero_payload = false;
 
             if constexpr (send_phy_cfg) {
-                if (calibration.phy_cfg != 0)
+                if (phy_cfg_zero_payload)
+                    build_phy_cfg_cmd(0, 0, 0, mvm_command);
+                else if (calibration.phy_cfg != 0)
                     build_phy_config_from_calibration(calibration, mvm_command);
                 else
-                    build_phy_cfg_cmd(0x330018, 0x1b8e00db, 0x0, mvm_command);
+                    build_phy_cfg_cmd(0x330018, 0x088e10db, 0x0b02909b, mvm_command);
 
                 (void) send_mvm_command(hcmd_phy_cfg, 0x1,
                                         span<const u8>(mvm_command, phy_cfg_cmd_bytes));
@@ -1294,12 +1466,58 @@ namespace astia::intel8265 {
 
             engine.start();
 
+            // The startup prefix is already done by the manual startup
+            // above; replay only what follows it.
+            constexpr bool engine_skip_startup = true;
+
+            const auto is_startup_step = [](u8 cmd) {
+                return cmd == hcmd_tx_ant || cmd == hcmd_phy_cfg ||
+                       cmd == hcmd_paging_block || cmd == hcmd_shared_mem ||
+                       cmd == hcmd_sf_cfg || cmd == hcmd_phy_db ||
+                       cmd == hcmd_mcc_update;
+            };
+
             while (const mvm_command_desc* step = engine.next()) {
                 usz length = 0;
 
-                if (!mvm_step_payload(*step, mvm_command, sizeof mvm_command, length,
+                if (engine_skip_startup && is_startup_step(step->cmd)) {
+                    engine.skip();
+
+                    continue;
+                }
+
+                if (step->cmd == hcmd_mac_context) {
+                    // Replay the exact payloads captured from stock iwlwifi:
+                    // two ADD/MODIFY contexts and the final MODIFY with the
+                    // EDCA parameters.
+                    static usz capture_index = 0;
+
+                    const mac_ctx_capture& capture =
+                        mac_ctx_captures[capture_index];
+
+                    if (capture_index + 1 < sizeof mac_ctx_captures /
+                                                   sizeof mac_ctx_captures[0])
+                        ++capture_index;
+
+                    for (usz index = 0; index < capture.size; ++index)
+                        mvm_command[index] = capture.data[index];
+
+                    length = capture.size;
+                }
+                else if (step->cmd == hcmd_paging_block && step->group == 0x1) {
+                    const bool paged = send_paging(parsed.runtime, parsed.paging_size);
+
+                    logs::info("mvm step paging sent=%d", paged ? 1 : 0);
+                    astia::log::flush();
+                    (void) engine.on_notification(step->cmd, step->group);
+
+                    continue;
+                }
+
+                if (length == 0 &&
+                    !mvm_step_payload(*step, mvm_command, sizeof mvm_command, length,
                                       &calibration, &phy_db_index)) {
-                    logs::info("mvm step %s needs dynamic payload", step->name);
+                    logs::info("mvm step %s (%x.%x) needs dynamic payload", step->name, static_cast<unsigned>(step->group), static_cast<unsigned>(step->cmd));
                     engine.skip();
 
                     continue;
