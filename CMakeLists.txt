@@ -6,8 +6,8 @@
 #   cmake -S . -B build -DASTIA_KERNEL_SOURCE_DIR=/path/to/astia \
 #         -DARCH=x86_64 -DCMAKE_CXX_COMPILER=...
 #
-# The driver object (ASTIA_INTEL8265_DRIVER_OBJECT) is linked into the
-# wifi module, which owns the loadable module and the wifi device API.
+# Builds the Intel 8265 loadable module (intel8265.km); the wifi module in
+# the Astia tree provides the control plane and the shared device API.
 
 if(NOT DEFINED ASTIA_KERNEL_SOURCE_DIR)
     message(FATAL_ERROR
@@ -181,62 +181,78 @@ if(ASTIA_BUILD_TESTS)
     astia_add_test_label(intel8265_mvm_unit "sanitizer-host")
 endif()
 
-# The PCI driver is compiled by a literal add_custom_command: the kernel
-# toolchain does not define CMAKE_CXX_COMPILE_OBJECT for normal targets, and
-# the changed-lines clang-tidy job classifies custom-command sources by
-# scanning these blocks.  modules/wifi links the object into wifi.km.
-set(ASTIA_INTEL8265_DRIVER_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/driver.module.o)
+# The loadable module: every driver source plus the module entry point is
+# compiled as a kernel module object and linked into intel8265.km.
+set(ASTIAMOD_INTEL8265_HEADERS
+        alive.hpp
+        dma.hpp
+        dma_regions.hpp
+        driver.hpp
+        firmware.hpp
+        firmware_loader.hpp
+        mvm.hpp
+        nvm_gt.hpp
+        phy_db_gt.hpp
+        platform.hpp
+        registers.hpp
+        rx.hpp
+        transport.hpp
+        tx.hpp)
+
+set(ASTIAMOD_INTEL8265_SOURCES
+        driver.cpp
+        transport.cpp
+        firmware.cpp
+        firmware_loader.cpp
+        alive.cpp
+        mvm.cpp
+        rx.cpp
+        tx.cpp
+        module_main.cpp)
 
 # The no-XMM rule is an x86 concern; ARM has no MMX/SSE register file and
 # rejects the flags.  32-bit x86 keeps x87 for libc++ headers.
 if(ARCH STREQUAL "x86_64")
-    set(ASTIA_INTEL8265_REGISTER_FLAGS -mno-sse -mno-mmx -mgeneral-regs-only)
+    set(ASTIAMOD_INTEL8265_REGISTER_FLAGS -mno-sse -mno-mmx -mgeneral-regs-only)
 elseif(ARCH STREQUAL "i686")
-    set(ASTIA_INTEL8265_REGISTER_FLAGS -mno-sse -mno-mmx)
+    set(ASTIAMOD_INTEL8265_REGISTER_FLAGS -mno-sse -mno-mmx)
 else()
-    set(ASTIA_INTEL8265_REGISTER_FLAGS "")
+    set(ASTIAMOD_INTEL8265_REGISTER_FLAGS "")
 endif()
 
-# CMAKE_CXX_FLAGS carries the port identity (--target, CPU flags): the
-# object is kernel code for the same target as the kernel, not host code.
-separate_arguments(ASTIA_INTEL8265_TARGET_FLAGS NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+set(ASTIAMOD_INTEL8265_OBJECTS)
+
+foreach(_astiamod_source IN LISTS ASTIAMOD_INTEL8265_SOURCES)
+    get_filename_component(_astiamod_name ${_astiamod_source} NAME_WE)
+    set(_astiamod_object ${CMAKE_CURRENT_BINARY_DIR}/${_astiamod_name}.module.o)
+    astia_add_module_object(
+            OUTPUT ${_astiamod_object}
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_astiamod_source}
+            COMPILE_OPTIONS
+                    -std=c++20 -O2
+                    -ffreestanding -fno-builtin -fno-pic -fno-pie
+                    -fno-exceptions -fno-rtti -fno-threadsafe-statics
+                    -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
+                    -mcmodel=large -fno-asynchronous-unwind-tables
+                    -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1
+                    -Wall -Wextra -Werror -pedantic
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                    -I${ASTIA_ARCH_INCLUDE_DIR}
+                    -I${CMAKE_CURRENT_SOURCE_DIR}
+                    ${ASTIAMOD_INTEL8265_REGISTER_FLAGS}
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${ASTIAMOD_INTEL8265_HEADERS}
+            COMMENT "Compiling Intel 8265 module ${_astiamod_source}")
+    list(APPEND ASTIAMOD_INTEL8265_OBJECTS ${_astiamod_object})
+endforeach()
+
+set(ASTIAMOD_INTEL8265_MODULE ${CMAKE_CURRENT_BINARY_DIR}/intel8265.km)
 
 add_custom_command(
-        OUTPUT ${ASTIA_INTEL8265_DRIVER_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER} ${ASTIA_INTEL8265_TARGET_FLAGS}
-                -std=c++20 -O2
-                -ffreestanding -fno-builtin -fno-pic -fno-pie
-                -fno-exceptions -fno-rtti -fno-threadsafe-statics
-                -fno-stack-protector -fno-omit-frame-pointer ${ASTIA_MODULE_ARCH_FLAGS}
-                -fno-asynchronous-unwind-tables
-                -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1
-                -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
-                -I${CMAKE_CURRENT_SOURCE_DIR} -I${ASTIA_WIFI_INCLUDE_DIR}
-                ${ASTIA_INTEL8265_REGISTER_FLAGS}
-                -c ${CMAKE_CURRENT_SOURCE_DIR}/driver.cpp
-                -o ${ASTIA_INTEL8265_DRIVER_OBJECT}
-                -MMD -MF ${ASTIA_INTEL8265_DRIVER_OBJECT}.d
-                -MT ${ASTIA_INTEL8265_DRIVER_OBJECT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/driver.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/driver.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/dma.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/firmware.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/firmware_loader.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/platform.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/registers.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/rx.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/transport.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/tx.hpp
-        DEPFILE ${ASTIA_INTEL8265_DRIVER_OBJECT}.d
-        COMMENT "Compiling Intel 8265 PCI driver"
+        OUTPUT ${ASTIAMOD_INTEL8265_MODULE}
+        COMMAND ${CMAKE_LINKER} -r ${ASTIAMOD_INTEL8265_OBJECTS}
+                -o ${ASTIAMOD_INTEL8265_MODULE}
+        DEPENDS ${ASTIAMOD_INTEL8265_OBJECTS}
+        COMMENT "Linking Intel 8265 loadable module"
         VERBATIM)
 
-add_custom_target(intel8265_driver_object
-        DEPENDS ${ASTIA_INTEL8265_DRIVER_OBJECT})
-
-set(ASTIA_INTEL8265_DRIVER_OBJECT ${ASTIA_INTEL8265_DRIVER_OBJECT}
-        PARENT_SCOPE)
-
-# The wifi module needs driver.hpp when it links this driver object.
-set(ASTIA_INTEL8265_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR} PARENT_SCOPE)
+add_custom_target(intel8265_module ALL DEPENDS ${ASTIAMOD_INTEL8265_MODULE})

@@ -11,7 +11,7 @@
 #include "rx.hpp"
 #include "transport.hpp"
 #include "tx.hpp"
-#include "wifi.hpp"
+#include <astia/wifi/device.hpp>
 
 namespace astia::intel8265 {
     /// BAR0 window plus the arch timer for the transport.

@@ -1,0 +1,6 @@
+name: intel8265
+load: intel8265.km
+match:
+  - bus: pci
+    vendor: 0x8086
+    device: 0x24fd
