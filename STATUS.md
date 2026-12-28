@@ -1952,3 +1952,12 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   command in the interface sequence is now consumed by the firmware.
 - Next: fix the BINDING_CONTEXT payload against Linux iwlwifi
   (iwl_mvm_binding_cmd / struct iwl_binding_cmd) and re-enable it.
+- FIX: BINDING_CONTEXT (0x2b) must use the V1 24-byte struct on the
+  8265.  Linux iwlwifi sends struct iwl_binding_cmd (28 bytes with
+  lmac_id) only when the firmware advertises
+  IWL_UCODE_TLV_CAPA_BINDING_CDB_SUPPORT; otherwise it sends
+  struct iwl_binding_cmd_v1 (id_and_color, action, macs[3], phy = 24
+  bytes).  The 8265 is not CDB, and the 28-byte payload asserted
+  (record id 0x340a).  With the 24-byte V1 payload the firmware replies
+  (rx cmd=2b group=0 len=8), the error table stays zero, the post-engine
+  and final ECHOs are served, and the driver reaches "radio published".

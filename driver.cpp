@@ -1819,13 +1819,15 @@ namespace astia::intel8265 {
 
             // Bind the MAC and PHY contexts on this LMAC: without a
             // binding the receiver has no context to run.
-            constexpr bool binding_probe = false;
+            constexpr bool binding_probe = true;
 
             if constexpr (binding_probe) {
-                u8 binding[28]{};
+                // struct iwl_binding_cmd_v1 (iwlwifi sends V1 unless the
+                // firmware has IWL_UCODE_TLV_CAPA_BINDING_CDB_SUPPORT,
+                // which the 8265 does not): id_and_color, action, macs[3],
+                // phy.  Action 1 = ADD in this firmware.
+                u8 binding[24]{};
 
-                // struct iwl_binding_cmd: id_and_color, action, macs[3],
-                // phy, lmac_id.  Action 1 = ADD in this firmware.
                 binding[4] = 1;
 
                 for (usz index = 12; index < 20; ++index)
