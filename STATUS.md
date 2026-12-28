@@ -1979,3 +1979,13 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   sec=1; echo still replied and radio published.  Signal is 0 for now
   (REPLY_RX_PHY_CMD 0xc0 carries it; not parsed yet).  New host test
   intel8265_scan_unit; 8/8 intel8265 tests pass.
+- Verified through wpad + netlink on hardware: `wpad list` shows
+  0 hwsim, 1 iwl8265; `wpad scan 1` triggers radio::scan (kernel log
+  scan done accepted=1, bss=5); `wpad results 1` lists the real BSSs
+  (AP_Eksploatacja ch1, vlan_50 ch6, ksiegowa_gosc ch7,
+  Hewelianum_Biurowa ch11, hidden ch44, all wpa2); `wpad dbus` +
+  `dbus-ctl scan 1` returns the same rows over D-Bus.
+  Required a netlink dump fix in the Astia tree: dump requests now
+  carry an optional body to fill handlers and wifi GET_SCAN accepts an
+  astia_wifi_interface selector (previously hardcoded to device 0).
+  The in-probe scan_probe is left off (false); scans come from netlink.

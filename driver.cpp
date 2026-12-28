@@ -1947,7 +1947,7 @@ namespace astia::intel8265 {
 
         // Scan probe: run a scan through the radio API and log the parsed
         // BSS table.
-        constexpr bool scan_probe = true;
+        constexpr bool scan_probe = false;
 
         if constexpr (scan_probe) {
             const bool scanned = _radio.scan();
