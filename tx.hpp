@@ -50,6 +50,10 @@ namespace astia::intel8265 {
         /// Diagnostic: log the TFD, command header and byte count of `slot`.
         void dump_slot(u32 slot) const;
 
+        /// Re-write the doorbell with the current write pointer (idempotent;
+        /// re-kicks the FH if the command interrupt edge was missed).
+        void ring() const;
+
         private:
         transport&   _link;
         dma_regions& _dma;

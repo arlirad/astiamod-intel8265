@@ -86,6 +86,11 @@ namespace astia::intel8265 {
         void dump_error_table(const char* tag, u32 address);
         void log_power_state(const char* tag);
         void log_scd_state(const char* tag);
+
+        /// Full SCD/FH snapshot at a time point: queue rd/wr/status/context,
+        /// SCD enables, FH TSSR status/error, interrupt status, GP_CNTRL and
+        /// the raw head TFD (iwlwifi's stuck-TX diagnostics).
+        void log_scd_snapshot(const char* tag);
         bool send_mvm_command(u8 cmd, u8 group, span<const u8> payload);
         bool send_paging(const firmware_image& image, u32 paging_size);
         bool nvm_command(span<const u8> request, span<u8> out,

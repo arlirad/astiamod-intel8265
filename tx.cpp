@@ -111,6 +111,10 @@ namespace astia::intel8265 {
         return true;
     }
 
+    void tx_queue::ring() const {
+        _link.write(hbus_targ_wrptr, _write_ptr | (queue_id << 8));
+    }
+
     void tx_queue::dump_slot(u32 slot) const {
         using logs = astia::log::context<"intel8265">;
 

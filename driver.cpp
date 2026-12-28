@@ -1530,6 +1530,63 @@ namespace astia::intel8265 {
                                         span<const u8>(mvm_command, phy_cfg_cmd_bytes));
 
                 dump_error_table("post-phy", runtime_alive.error_event_table);
+
+                // Immediately after PHY_CFG: does the FW still serve a
+                // command, or has it already stopped?
+                {
+                    const bool ok = send_mvm_command(0x3, 0, span<const u8>());
+
+                    logs::info("early echo sent=%d", ok ? 1 : 0);
+                    astia::log::flush();
+                }
+
+                // Time-resolved SCD/FH snapshot series (triage plan): is
+                // the SCD pointer blocked, is FH channel 7 stuck, or is the
+                // head TFD invalid?  Each time point takes a full snapshot
+                // and then an immediate one-ECHO control.
+                log_scd_snapshot("t0 post-phy");
+
+                _link.delay(1000000);
+                log_scd_snapshot("t+1s");
+                dump_error_table("t+1s", runtime_alive.error_event_table);
+                {
+                    const bool served = send_mvm_command(0x3, 0, span<const u8>());
+
+                    logs::info("t+1s echo served=%d", served ? 1 : 0);
+                    astia::log::flush();
+                }
+
+                _link.delay(4000000);
+                log_scd_snapshot("t+5s");
+                dump_error_table("t+5s", runtime_alive.error_event_table);
+                {
+                    const bool served = send_mvm_command(0x3, 0, span<const u8>());
+
+                    logs::info("t+5s echo served=%d", served ? 1 : 0);
+                    astia::log::flush();
+                }
+
+                _link.delay(5000000);
+                log_scd_snapshot("t+10s");
+                dump_error_table("t+10s", runtime_alive.error_event_table);
+                {
+                    const bool served = send_mvm_command(0x3, 0, span<const u8>());
+
+                    logs::info("t+10s echo served=%d", served ? 1 : 0);
+                    astia::log::flush();
+                }
+
+                // 13 s of pure idle, like the old failing pattern, then the
+                // exact same ECHO.  Does a long idle wedge the fetch?
+                _link.delay(13000000);
+                log_scd_snapshot("t+23s");
+                dump_error_table("t+23s", runtime_alive.error_event_table);
+                {
+                    const bool served = send_mvm_command(0x3, 0, span<const u8>());
+
+                    logs::info("t+23s echo served=%d", served ? 1 : 0);
+                    astia::log::flush();
+                }
             }
 
             for (usz index = 0; index < calibration.section_count; ++index) {
@@ -2079,9 +2136,7 @@ namespace astia::intel8265 {
             _link.release_nic_access();
         }
 
-        const astia::u8 echo_payload[] = {0x41, 0x42, 0x43};
-
-        if (_tx.send(0x3, 0, span<const u8>(echo_payload, sizeof echo_payload))) {
+        if (_tx.send(0x3, 0, span<const u8>())) {
             const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
                                    _rx_scratch.pages() * astia::mm::heap::page_bytes);
             rx_packet      response;
@@ -2131,8 +2186,29 @@ namespace astia::intel8265 {
                            static_cast<unsigned>(pre_wr));
                 _tx.dump_slot(pre_rd & 0xff);
                 _tx.dump_slot((pre_rd + 1) & 0xff);
+
+                // A/B step (a): with everything else unchanged, reassert the
+                // queue ACTIVE bit and TXFACT, then ring once.  If the SCD
+                // moves, the fetch was gated; if not, the uCode scheduler or
+                // a handler is holding the queue.
+                _link.write_prph(scd_active, 1);
+                _link.write_prph(scd_txfact, 0xff);
                 astia::log::flush();
                 _link.release_nic_access();
+
+                _tx.ring();
+                _link.delay(100000);
+
+                if (_link.grab_nic_access()) {
+                    logs::info("after reassert rd=%x wr=%x act=%x txfact=%x",
+                               static_cast<unsigned>(_link.read_prph(scd_queue_rdptr(0))),
+                               static_cast<unsigned>(_link.read_prph(scd_queue_wrptr(0))),
+                               static_cast<unsigned>(_link.read_prph(scd_active)),
+                               static_cast<unsigned>(_link.read_prph(scd_txfact)));
+                    _link.release_nic_access();
+                }
+
+                astia::log::flush();
             }
 
             astia::log::flush();
@@ -2460,6 +2536,39 @@ namespace astia::intel8265 {
         astia::log::flush();
     }
 
+    void driver::log_scd_snapshot(const char* tag) {
+        if (!_link.grab_nic_access())
+            return;
+
+        u32       context[2]{};
+        const u32 rd = _link.read_prph(scd_queue_rdptr(0));
+
+        (void) _link.read_mem(_tx.scd_base() + scd_context_queue_offset(0), context, 2);
+
+        logs::info("%s gp=%x int=%x fhint=%x tssr=%x/%x gpctrl=%x en=%x act=%x "
+                   "txfact=%x sts=%x rd=%x wr=%x ctx=%x %x cbbc=%x",
+                   tag, static_cast<unsigned>(_link.read(csr_gp_cntrl)),
+                   static_cast<unsigned>(_link.read(csr_int)),
+                   static_cast<unsigned>(_link.read(csr_fh_int_status)),
+                   static_cast<unsigned>(_link.read(fh_tssr_tx_status_reg)),
+                   static_cast<unsigned>(_link.read(fh_tssr_tx_error_reg)),
+                   static_cast<unsigned>(_link.read_prph(scd_gp_ctrl)),
+                   static_cast<unsigned>(_link.read_prph(scd_en_ctrl)),
+                   static_cast<unsigned>(_link.read_prph(scd_active)),
+                   static_cast<unsigned>(_link.read_prph(scd_txfact)),
+                   static_cast<unsigned>(_link.read_prph(scd_queue_status_bits(0))),
+                   static_cast<unsigned>(rd),
+                   static_cast<unsigned>(_link.read_prph(scd_queue_wrptr(0))),
+                   static_cast<unsigned>(context[0]),
+                   static_cast<unsigned>(context[1]),
+                   static_cast<unsigned>(_link.read(fh_mem_cbbc_queue(0))));
+
+        _tx.dump_slot(rd & (tx_queue::slots - 1));
+
+        _link.release_nic_access();
+        astia::log::flush();
+    }
+
     bool driver::send_paging(const firmware_image& image, u32 paging_size) {
         // iwl_init_paging: the sections after the paging separator are the
         // CSS page and the paging image.  The runtime image is paged, so the
@@ -2590,6 +2699,9 @@ namespace astia::intel8265 {
         rx_packet      response;
 
         for (u32 attempt = 0; attempt < 10; ++attempt) {
+            if (attempt != 0)
+                _tx.ring();
+
             _link.delay(20000);
 
             while (_rx.next_frame(scratch, response)) {

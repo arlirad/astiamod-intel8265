@@ -1882,3 +1882,40 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   GP_CNTRL shows the MAC awake.  The uCode stops servicing the command
   FIFO some time after the startup completes, regardless of further host
   activity.  (Holding access and the step limit were reverted.)
+- Post-startup assert traced over time: the FIRST record after the (working)
+  early ECHO is id 0x38, stable for 12 s at 2 s intervals (magic 6,
+  r17 = 0); the later 0x71 is only the halt loop overwriting it.  The
+  error handler's index globals read 9 (0x8082ac - the FH queue index;
+  runtime table entry 9 is a real handler) and 0x14 (0x8001a0 low byte -
+  gp base in that handler is uncertain).  Neither is verifiably the
+  offending command id.
+- Time-resolved fact: an ECHO immediately after PHY_CFG is served, one
+  ~13 s later is not, and the 0x38 record appears within ~2 s of the
+  early ECHO.
+- The 0x38 record was OUR ECHO payload: with empty ECHO payloads the
+  record stays zero through all ticks.  But the final ECHO is still not
+  fetched (rd=29 wr=2a), so the post-startup stall is independent of that
+  assert.  Sequence so far: after PHY_CFG exactly one more command is
+  served (the early echo), then the SCD stops fetching with a clean
+  record.
+- Doorbell re-ring on retry (idempotent re-write of the SCD write
+  pointer, to recover a missed command-interrupt edge) does not change
+  the post-startup stall either (rd=29 wr=2a persists).  With the MAC
+  awake, the queue active, the doorbell landing and no error recorded,
+  every host-visible mechanism has now been tried.  The remaining
+  behavior is firmware-internal power/state handling that needs uCode
+  side visibility.
+- Triage-suggested snapshot series (SCD/FH registers + head TFD + one
+  ECHO control at each point): every ECHO at t0/+1s/+5s/+10s/+23s was
+  served and rd/wr advanced in lockstep; 13 s of pure idle does NOT wedge
+  the fetch.  The stall is not idle/timeout-triggered.
+- The snapshot fields are identical at healthy and stuck points
+  (gp=804000d int=80000000 fhint=40010000 tssr=7ff0003/0 gpctrl=40a01
+  en=1 act=1 txfact=ff sts=9f ctx=0 400040 cbbc=7e0080) - they do not
+  discriminate.
+- At the stuck boundary the head TFD is valid (slot 2d tb=7e22d000 bc=c
+  hdr=0.3 seq=2d), FH channel 7 is idle, and reasserting ACTIVE + TXFACT
+  and ringing once does NOT move rd (after reassert rd=2d wr=2e).
+  Conclusion: the uCode scheduler/handler is holding queue 0; every
+  host-visible mechanism has been tried, so the next visibility must be
+  uCode-side (DCCM breadcrumb or the FW debug/trace facilities).
