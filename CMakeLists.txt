@@ -9,9 +9,19 @@
 # Builds the Intel 8265 loadable module (intel8265.km); the wifi module in
 # the Astia tree provides the control plane and the shared device API.
 
+cmake_minimum_required(VERSION 3.20)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(astiamod_intel8265 LANGUAGES CXX)
+endif()
+
 if(NOT DEFINED ASTIA_KERNEL_SOURCE_DIR)
     message(FATAL_ERROR
         "Set ASTIA_KERNEL_SOURCE_DIR to an Astia kernel checkout")
+endif()
+
+if(NOT DEFINED ARCH)
+    set(ARCH x86_64)
 endif()
 
 if(NOT DEFINED ASTIA_WIFI_INCLUDE_DIR)
@@ -25,6 +35,14 @@ endif()
 
 if(NOT COMMAND astia_add_host_unit)
     include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCompile.cmake)
+endif()
+
+if(NOT COMMAND astia_add_test_label)
+    include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
+endif()
+
+if(ASTIA_BUILD_TESTS)
+    enable_testing()
 endif()
 
 
