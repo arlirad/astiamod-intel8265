@@ -1600,10 +1600,26 @@ namespace astia::intel8265 {
                                             span<const u8>(phy_db, phy_db_length));
             }
 
+            // A/B control after the PHY DB burst.
+            {
+                const bool served = send_mvm_command(0x3, 0, span<const u8>());
+
+                logs::info("post-phy-db echo served=%d", served ? 1 : 0);
+                log_scd_snapshot("post-phy-db");
+            }
+
             // iwlwifi asks for the world regulatory domain ("ZZ", source 16).
             build_mcc_update_cmd(0x5a5a, 0x10, 0, mvm_command);
             (void) send_mvm_command(hcmd_mcc_update, 0x1,
                                     span<const u8>(mvm_command, mcc_update_cmd_bytes));
+
+            // A/B control after MCC.
+            {
+                const bool served = send_mvm_command(0x3, 0, span<const u8>());
+
+                logs::info("post-mcc echo served=%d", served ? 1 : 0);
+                log_scd_snapshot("post-mcc");
+            }
         }
 
         log_scd_state("after mvm");
@@ -1632,7 +1648,7 @@ namespace astia::intel8265 {
             };
 
             // Bisect the sequence: stop after this many processed steps.
-            constexpr u32 engine_step_limit = 1000;
+            constexpr u32 engine_step_limit = 0;
             u32           stepped          = 0;
 
             while (const mvm_command_desc* step = engine.next()) {
@@ -1642,6 +1658,16 @@ namespace astia::intel8265 {
                     break;
 
                 if (engine_skip_startup && is_startup_step(step->cmd)) {
+                    engine.skip();
+
+                    continue;
+                }
+
+                // A/B: DQA_ENABLE alone wedges queue 0, so skip it and see
+                // whether the rest of the sequence keeps the queue scheduled.
+                constexpr bool skip_dqa_enable = true;
+
+                if (skip_dqa_enable && step->cmd == hcmd_dqa_enable) {
                     engine.skip();
 
                     continue;
@@ -2110,6 +2136,14 @@ namespace astia::intel8265 {
         }
 
         astia::log::flush();
+
+        // A/B control right after the engine replay.
+        {
+            const bool served = send_mvm_command(0x3, 0, span<const u8>());
+
+            logs::info("post-engine echo served=%d", served ? 1 : 0);
+            log_scd_snapshot("post-engine");
+        }
 
         // Let the command queue drain first: the runtime processes
         // commands in order and the echo is the final liveness check.

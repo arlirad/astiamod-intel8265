@@ -1927,3 +1927,15 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   runtime point 0x80e564 = 0x80e554 = 0xb500be, and no 0x922 is recorded.
   (0xb500be has bit 18 set, so the guard as decompiled does not fire in
   our flow - the branch is mode-dependent; do not over-interpret it.)
+- A/B controls after each group: post-PHY_DB ECHO served (rd=1c wr=1c),
+  post-MCC ECHO served (rd=1e wr=1e), but the ECHO right after the engine
+  replay is never fetched.  All 17 replayed engine steps ARE fetched
+  (rd = wr - 1 at the stuck ECHO).
+- Bisect with engine_step_limit: limits 8, 4, 2 and 1 all wedge the next
+  ECHO.  Skipping DQA_ENABLE with the full sequence STILL wedges, so no
+  single command is the trigger - it looks cumulative (the ECHO after a
+  burst is never fetched).  The limit=0 control (two back-to-back ECHOs)
+  was cut short: tymkgurl went offline during the run and has not
+  returned; nothing was rebooted from here.
+- Note: healthy snapshots read int=80000000 fhint=40010000; the stuck
+  snapshot reads int=0 fhint=0 (may be timing, not yet conclusive).
