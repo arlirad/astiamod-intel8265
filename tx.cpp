@@ -51,7 +51,7 @@ namespace astia::intel8265 {
         }
 
         for (usz index = 0; index < payload.size(); ++index) {
-            _cmd_host[header_size + index] = payload[index];
+            header[header_size + index] = payload[index];
         }
 
         u8* tfd = _tfd_host.data() + _write_ptr * tfd_bytes;

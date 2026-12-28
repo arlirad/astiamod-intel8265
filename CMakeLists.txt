@@ -15,7 +15,7 @@ if(NOT DEFINED ASTIA_KERNEL_SOURCE_DIR)
 endif()
 
 if(NOT DEFINED ASTIA_WIFI_INCLUDE_DIR)
-    set(ASTIA_WIFI_INCLUDE_DIR ${ASTIA_KERNEL_SOURCE_DIR}/modules/wifi)
+    set(ASTIA_WIFI_INCLUDE_DIR ${ASTIA_KERNEL_SOURCE_DIR}/modules/wifi/include)
 endif()
 
 if(NOT DEFINED ASTIA_ARCH_INCLUDE_DIR)
@@ -239,6 +239,7 @@ foreach(_astiamod_source IN LISTS ASTIAMOD_INTEL8265_SOURCES)
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -I${ASTIA_ARCH_INCLUDE_DIR}
                     -I${CMAKE_CURRENT_SOURCE_DIR}
+                    -I${ASTIA_WIFI_INCLUDE_DIR}
                     ${ASTIAMOD_INTEL8265_REGISTER_FLAGS}
             DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${ASTIAMOD_INTEL8265_HEADERS}
             COMMENT "Compiling Intel 8265 module ${_astiamod_source}")

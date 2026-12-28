@@ -1,5 +1,7 @@
 name: intel8265
 load: intel8265.km
+depends:
+  - wifi
 match:
   - bus: pci
     vendor: 0x8086

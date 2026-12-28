@@ -1229,3 +1229,13 @@
   re-write on reuse stores the same DMA address (no-op for us), and the
   pre-ring MAC_SLEEP wake does not apply (GP_CNTRL going-to-sleep bit is
   clear after our stalls).  No host-visible RX difference remains.
+- tx.cpp payload-slot bug (FOUND AND FIXED): the payload copy wrote
+  _cmd_host[header_size + index] (always slot 0) instead of
+  header[header_size + index] (the current TFD slot), so only slot 0
+  ever carried its payload; every later command had a correct header and
+  length but zero/stale payload.  This explains the whole record at once:
+  the first NVM section succeeds and later reads behave like section 0,
+  empty ECHOs work forever, PHY_CFG replies with a zero antenna mask
+  (the 0x922 assert), and the runtime PHY_DB asserts right after the
+  first command.  Covered now by intel8265_tx_unit/test_payload_lands_in_
+  its_slot (red/green verified: it fails with the old line).

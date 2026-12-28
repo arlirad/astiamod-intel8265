@@ -174,6 +174,39 @@ namespace {
         check((hi_n_len >> 4) == 12, "wide TB length includes the header");
     }
 
+    void test_payload_lands_in_its_slot() {
+        fake_platform hardware;
+        fake_dma      dma;
+        transport     link(hardware);
+        tx_queue      queue(link, dma);
+
+        hardware.registers[hbus_targ_prph_rdat / 4] = 0x1000;
+
+        check(queue.init(), "command queue initializes for payload slots");
+
+        const u8 first_payload[]  = {0xa1, 0xa2, 0xa3};
+        const u8 second_payload[] = {0xb1, 0xb2, 0xb3};
+
+        check(queue.send(0x3, 0, span<const u8>(first_payload, sizeof first_payload)),
+              "first payload queues");
+        check(queue.send(0x3, 0, span<const u8>(second_payload, sizeof second_payload)),
+              "second payload queues");
+
+        const u8* tfd = dma.storage + tx_queue::region_tfd * fake_dma::slot_bytes;
+
+        const u8* first_cmd =
+            dma.storage + (read_le32(tfd + 4) - static_cast<u32>(dma.base));
+
+        const u8* second_tfd = tfd + tx_queue::tfd_bytes;
+        const u8* second_cmd =
+            dma.storage + (read_le32(second_tfd + 4) - static_cast<u32>(dma.base));
+
+        check(first_cmd[4] == 0xa1 && first_cmd[6] == 0xa3,
+              "first payload is in its slot");
+        check(second_cmd[4] == 0xb1 && second_cmd[5] == 0xb2 && second_cmd[6] == 0xb3,
+              "second payload lands in the second slot");
+    }
+
     void test_failure() {
         fake_platform hardware;
         fake_dma      dma;
@@ -192,6 +225,7 @@ int main() {
     test_init();
     test_send();
     test_wide_send();
+    test_payload_lands_in_its_slot();
     test_failure();
 
     if (failures != 0) {
