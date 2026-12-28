@@ -150,6 +150,20 @@ astia_add_host_unit(
 
 add_custom_target(intel8265_mvm_unit_target ALL DEPENDS ${ASTIA_INTEL8265_MVM_UNIT})
 
+set(ASTIA_INTEL8265_SCAN_UNIT ${CMAKE_CURRENT_BINARY_DIR}/intel8265_scan_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_INTEL8265_SCAN_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/scan_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/scan.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/scan.hpp)
+
+add_custom_target(intel8265_scan_unit_target ALL DEPENDS ${ASTIA_INTEL8265_SCAN_UNIT})
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME intel8265_unit COMMAND ${ASTIA_INTEL8265_UNIT})
     astia_add_test_label(intel8265_unit "module;intel8265;host;deterministic")
@@ -182,6 +196,10 @@ if(ASTIA_BUILD_TESTS)
     add_test(NAME intel8265_mvm_unit COMMAND ${ASTIA_INTEL8265_MVM_UNIT})
     astia_add_test_label(intel8265_mvm_unit "module;intel8265;host;deterministic")
     astia_add_test_label(intel8265_mvm_unit "sanitizer-host")
+
+    add_test(NAME intel8265_scan_unit COMMAND ${ASTIA_INTEL8265_SCAN_UNIT})
+    astia_add_test_label(intel8265_scan_unit "module;intel8265;host;deterministic")
+    astia_add_test_label(intel8265_scan_unit "sanitizer-host")
 endif()
 
 # The loadable module: every driver source plus the module entry point is
@@ -210,6 +228,7 @@ set(ASTIAMOD_INTEL8265_SOURCES
         alive.cpp
         mvm.cpp
         rx.cpp
+        scan.cpp
         tx.cpp
         module_main.cpp)
 

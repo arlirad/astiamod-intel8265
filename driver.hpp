@@ -9,6 +9,7 @@
 #include "mvm.hpp"
 #include "platform.hpp"
 #include "rx.hpp"
+#include "scan.hpp"
 #include "transport.hpp"
 #include "tx.hpp"
 #include "wifi.hpp"
@@ -27,25 +28,25 @@ namespace astia::intel8265 {
         volatile astia::u8* _base = nullptr;
     };
 
-    /// The radio as seen by the Wi-Fi control plane.  Scan and association
-    /// arrive with the mvm command interface; for now it only reports itself.
+    class driver;
+
+    /// The radio as seen by the Wi-Fi control plane.  Scan runs through
+    /// the driver's mvm scan path; results come from the parsed RX
+    /// management frames.
     class radio final : public astia::wifi::device {
         public:
+        void attach(driver& owner) {
+            _owner = &owner;
+        }
+
         const char* name() const override {
             return "iwl8265";
         }
 
-        bool scan() override {
-            return false;
-        }
+        bool scan() override;
 
         astia::usz scan_results(astia::wifi::bss_info* out,
-                                astia::usz             capacity) override {
-            (void) out;
-            (void) capacity;
-
-            return 0;
-        }
+                                astia::usz             capacity) override;
 
         bool connect(const char* ssid, const char* passphrase) override {
             (void) ssid;
@@ -61,11 +62,16 @@ namespace astia::intel8265 {
         bool connected() const override {
             return false;
         }
+
+        private:
+        driver* _owner = nullptr;
     };
 
     /// PCI driver for the Intel 8265.  It owns BAR0, brings the MAC up and
     /// publishes the radio to the Wi-Fi control plane.
     class driver final : public astia::hw::driver {
+        friend class radio;
+
         public:
         const char* name() const override;
         bool        match(const astia::hw::device_info& info) const override;
@@ -92,6 +98,8 @@ namespace astia::intel8265 {
         /// the raw head TFD (iwlwifi's stuck-TX diagnostics).
         void log_scd_snapshot(const char* tag);
         bool send_mvm_command(u8 cmd, u8 group, span<const u8> payload);
+        bool run_scan();
+        usz  copy_scan_results(astia::wifi::bss_info* out, usz capacity) const;
         bool send_paging(const firmware_image& image, u32 paging_size);
         bool nvm_command(span<const u8> request, span<u8> out,
                          u16& response_offset, u16& returned, u16& section_size,
@@ -114,6 +122,7 @@ namespace astia::intel8265 {
         kernel_dma_regions         _rx_dma;
         rx_queue                   _rx{_link, _rx_dma};
         tx_queue                   _tx{_link, _rx_dma};
+        scan_table                 _scan;
         radio                      _radio;
         astia::wifi::device*       _published = nullptr;
     };

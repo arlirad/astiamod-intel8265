@@ -136,6 +136,94 @@ namespace astia::intel8265 {
                pci->device().device_id == wireless_8265;
     }
 
+    bool radio::scan() {
+        return _owner != nullptr && _owner->run_scan();
+    }
+
+    astia::usz radio::scan_results(astia::wifi::bss_info* out, astia::usz capacity) {
+        return _owner != nullptr ? _owner->copy_scan_results(out, capacity) : 0;
+    }
+
+    bool driver::run_scan() {
+        _scan.clear();
+
+        u8 scan_cfg_payload[160];
+        usz cfg_length = 0;
+        const mvm_command_desc scan_cfg{0x0c, 0x1, "SCAN_CFG"};
+
+        if (!mvm_step_payload(scan_cfg, scan_cfg_payload, sizeof scan_cfg_payload,
+                              cfg_length, nullptr, nullptr))
+            return false;
+
+        if (!send_mvm_command(0x0c, 0x1,
+                              span<const u8>(scan_cfg_payload, cfg_length)))
+            return false;
+
+        // The capture holds the complete hcmd array; the driver adds the
+        // header itself, so send only the payload after it.
+        constexpr usz scan_header_bytes = 8;
+
+        if (!_tx.send(0x0d, 0x1,
+                      span<const u8>(gt_scan::request + scan_header_bytes,
+                                     sizeof gt_scan::request - scan_header_bytes)))
+            return false;
+
+        const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                               _rx_scratch.pages() * astia::mm::heap::page_bytes);
+        rx_packet pkt;
+        bool accepted = false;
+        bool complete = false;
+
+        for (u32 waited = 0; waited < 8000000 && !complete; waited += 2000) {
+            while (_rx.next_frame(scratch, pkt)) {
+                if (pkt.cmd == 0x0d && pkt.group == 0x1)
+                    accepted = true;
+                else if (pkt.cmd == 0xc1 && pkt.group == 0x0)
+                    _scan.add_mpdu(pkt.payload, pkt.payload_length);
+                else if (pkt.cmd == 0x0f && pkt.group == 0x0)
+                    complete = true;
+            }
+
+            _link.delay(2000);
+        }
+
+        logs::info("scan done accepted=%d complete=%d bss=%u", accepted ? 1 : 0,
+                   complete ? 1 : 0, static_cast<unsigned>(_scan.count()));
+        astia::log::flush();
+
+        return accepted;
+    }
+
+    usz driver::copy_scan_results(astia::wifi::bss_info* out, usz capacity) const {
+        if (out == nullptr)
+            return 0;
+
+        const usz count = _scan.count() < capacity ? _scan.count() : capacity;
+
+        for (usz index = 0; index < count; ++index) {
+            const scan_bss&         source = _scan.at(index);
+            astia::wifi::bss_info& target = out[index];
+
+            target = {};
+
+            for (usz byte = 0;
+                 byte < astia::wifi::bssid_bytes && byte < sizeof source.bssid; ++byte)
+                target.bssid[byte] = source.bssid[byte];
+
+            for (usz byte = 0;
+                 byte < source.ssid_length && byte < astia::wifi::ssid_max; ++byte)
+                target.ssid[byte] = source.ssid[byte];
+
+            target.ssid_length = source.ssid_length;
+            target.channel     = source.channel;
+            target.signal      = source.signal;
+            target.cipher      = source.cipher != 0 ? astia::wifi::security::wpa2_psk
+                                                    : astia::wifi::security::open;
+        }
+
+        return count;
+    }
+
     astia::core::task<astia::i64> driver::probe(const astia::hw::device_info& info) {
         const auto* pci = astia::hw::pci_device_info::get(info);
 
@@ -1854,116 +1942,47 @@ namespace astia::intel8265 {
             astia::log::flush();
         }
 
-        // Scan probe: send the captured scan request and drain the RX ring
-        // for the firmware's scan notifications.
+        // Attach the radio to the driver before scan or publication.
+        _radio.attach(*this);
+
+        // Scan probe: run a scan through the radio API and log the parsed
+        // BSS table.
         constexpr bool scan_probe = true;
 
         if constexpr (scan_probe) {
-            // iwl_mvm_config_scan sends SCAN_CFG before each UMAC scan; the
-            // captured sequence's payload is reused here.
-            {
-                u8                     scan_cfg_payload[160];
-                const mvm_command_desc scan_cfg{0x0c, 0x1, "SCAN_CFG"};
-                usz                    cfg_length = 0;
+            const bool scanned = _radio.scan();
 
-                if (mvm_step_payload(scan_cfg, scan_cfg_payload,
-                                     sizeof scan_cfg_payload, cfg_length,
-                                     &calibration, nullptr)) {
-                    const bool cfg_sent = send_mvm_command(
-                        0x0c, 0x1, span<const u8>(scan_cfg_payload, cfg_length));
+            astia::wifi::bss_info table[astia::wifi::bss_max];
+            const usz              count = _radio.scan_results(table, astia::wifi::bss_max);
 
-                    logs::info("scan cfg resent=%d", cfg_sent ? 1 : 0);
-                    astia::log::flush();
-                }
+            logs::info("scan probe ok=%d count=%u", scanned ? 1 : 0,
+                       static_cast<unsigned>(count));
+
+            for (usz index = 0; index < count; ++index) {
+                const astia::wifi::bss_info& bss = table[index];
+                char                         text[astia::wifi::ssid_max + 1]{};
+
+                for (usz byte = 0;
+                     byte < bss.ssid_length && byte < astia::wifi::ssid_max; ++byte)
+                    text[byte] = static_cast<char>(bss.ssid[byte]);
+
+                logs::info(
+                    "bss %u %x:%x:%x:%x:%x:%x ch=%u sig=%d sec=%u ssid=%s",
+                    static_cast<unsigned>(index),
+                    static_cast<unsigned>(bss.bssid[0]),
+                    static_cast<unsigned>(bss.bssid[1]),
+                    static_cast<unsigned>(bss.bssid[2]),
+                    static_cast<unsigned>(bss.bssid[3]),
+                    static_cast<unsigned>(bss.bssid[4]),
+                    static_cast<unsigned>(bss.bssid[5]),
+                    static_cast<unsigned>(bss.channel),
+                    static_cast<int>(bss.signal),
+                    static_cast<unsigned>(bss.cipher),
+                    static_cast<const char*>(text));
             }
 
-            // The capture holds the complete hcmd array; the driver adds
-            // the header itself, so send only the payload after it.
-            constexpr usz scan_header_bytes = 8;
-
-            const bool sent = _tx.send(
-                0x0d, 0x1,
-                span<const u8>(gt_scan::request + scan_header_bytes,
-                               sizeof gt_scan::request - scan_header_bytes));
-
-            logs::info("scan request sent=%d", sent ? 1 : 0);
             astia::log::flush();
-
-            // Read the error record right after the scan is consumed, before
-            // the halt loop overwrites it: 0x38 would mean the LMAC error
-            // handler saw 0x0d.
-            _link.delay(50000);
-            dump_error_table("scan-early", 0x811a94);
-
-            const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
-                                   _rx_scratch.pages() * astia::mm::heap::page_bytes);
-            rx_packet      notification;
-
-            _rx.reset_events();
-            logs::info("scan drain closed=%u",
-                       static_cast<unsigned>(_rx.closed_index()));
-            astia::log::flush();
-
-            for (u32 waited = 0; waited < 10000000; waited += 2000) {
-                while (_rx.next_frame(scratch, notification))
-                    log_notification(notification);
-
-                _link.delay(2000);
-            }
-
-            logs::info("scan drain done closed=%u",
-                       static_cast<unsigned>(_rx.closed_index()));
-
-            // Snapshot the UMAC's globals area for a GT-vs-Astia diff.
-            if (_link.grab_nic_access()) {
-                u32 words[64]{};
-
-                for (u32 scan = 0x800000; scan < 0x801000; scan += 0x100) {
-                    if (!_link.read_mem(scan, words, 64))
-                        break;
-
-                    for (usz index = 0; index < 64; ++index) {
-                        if (words[index] != 0)
-                            logs::info("dd%x=%x", static_cast<unsigned>(scan + index * 4),
-                                       static_cast<unsigned>(words[index]));
-                    }
-                }
-
-                _link.release_nic_access();
-                astia::log::flush();
-            }
-
-            if (_link.grab_nic_access()) {
-                u32 probe_words[1]{};
-
-                (void) _link.read_mem(0x800af0, probe_words, 1);
-                logs::info("scanstate af0=%x", static_cast<unsigned>(probe_words[0]));
-                (void) _link.read_mem(0x800ac4, probe_words, 1);
-                logs::info("scanstate ac4=%x", static_cast<unsigned>(probe_words[0]));
-                (void) _link.read_mem(0x805b78, probe_words, 1);
-                logs::info("scanstate mask=%x", static_cast<unsigned>(probe_words[0]));
-                _link.release_nic_access();
-                astia::log::flush();
-            }
-
-            {
-                const rx_event* events = _rx.events();
-                const usz       count  = _rx.event_count();
-
-                for (usz index = 0; index < count && index < 8; ++index)
-                    logs::info("rxev2 kind=%u read=%u closed=%u len=%u need=%u",
-                               static_cast<unsigned>(events[index].kind),
-                               static_cast<unsigned>(events[index].read),
-                               static_cast<unsigned>(events[index].closed),
-                               static_cast<unsigned>(events[index].length),
-                               static_cast<unsigned>(events[index].needed));
-            }
-            log_scd_state("post-scan");
-            astia::log::flush();
-
-            dump_error_table("post-scan", 0x811a94);
         }
-
 
 
         if (_link.grab_nic_access()) {

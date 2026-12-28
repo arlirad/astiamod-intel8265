@@ -1968,3 +1968,14 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   arrive in the 10 s drain: 0xc0 (len 76) / 0xc1 (len 352, 284, 408)
   pairs plus 0xc9 len 8 [0x5504c], matching the GT scan signature.  The
   run still reaches "radio published".
+- Scan API implemented: scan.hpp/scan.cpp parse REPLY_RX_MPDU (0xc1)
+  payloads (4-byte iwl_rx_mpdu_res_start, 802.11 frame at +4, IEs at
+  +40): BSSID from address 3, SSID (element 0), channel (DS element 3),
+  WPA2-PSK from RSN element 48, merged by BSSID (max 32 entries).
+  radio::scan() sends SCAN_CFG (0x0c) and the captured scan request
+  (0x0d), drains up to 8 s parsing 0xc1 frames; radio::scan_results()
+  copies the table.  On hardware: scan probe ok=1, 4-5 BSS entries with
+  real SSIDs (e.g. vlan_50, Reflektor, hidden), channels 1/11/36 and
+  sec=1; echo still replied and radio published.  Signal is 0 for now
+  (REPLY_RX_PHY_CMD 0xc0 carries it; not parsed yet).  New host test
+  intel8265_scan_unit; 8/8 intel8265 tests pass.
