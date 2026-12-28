@@ -2545,6 +2545,17 @@ namespace astia::intel8265 {
 
         (void) _link.read_mem(_tx.scd_base() + scd_context_queue_offset(0), context, 2);
 
+        // Antenna configuration word checked by the 0x922 assert
+        // (FUN_11960: both 0xf0000 and 0xf00000 fields must be set), plus
+        // the neighbouring PHY DB config word.
+        u32 ant[2]{};
+
+        (void) _link.read_mem(0x80e564, ant, 1);
+        (void) _link.read_mem(0x80e554, ant + 1, 1);
+
+        logs::info("%s ant=%x phydbcfg=%x", tag, static_cast<unsigned>(ant[0]),
+                   static_cast<unsigned>(ant[1]));
+
         logs::info("%s gp=%x int=%x fhint=%x tssr=%x/%x gpctrl=%x en=%x act=%x "
                    "txfact=%x sts=%x rd=%x wr=%x ctx=%x %x cbbc=%x",
                    tag, static_cast<unsigned>(_link.read(csr_gp_cntrl)),

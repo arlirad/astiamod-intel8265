@@ -1919,3 +1919,11 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   Conclusion: the uCode scheduler/handler is holding queue 0; every
   host-visible mechanism has been tried, so the next visibility must be
   uCode-side (DCCM breadcrumb or the FW debug/trace facilities).
+- 0x922 decoded (FUN_11960 at 0x11a8e): it calls the assert routine
+  FUN_e538(0x922, DAT_ram_0080e564, ...) guarded by a mask check - both
+  the 0xf0000 and 0xf00000 fields must be set, and bits 0x40000/0x400000
+  must be clear.  The checked word is host-readable DCCM, so the value is
+  now recorded by the snapshot instead of a firmware patch: at every
+  runtime point 0x80e564 = 0x80e554 = 0xb500be, and no 0x922 is recorded.
+  (0xb500be has bit 18 set, so the guard as decompiled does not fire in
+  our flow - the branch is mode-dependent; do not over-interpret it.)
