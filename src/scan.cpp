@@ -54,7 +54,8 @@ namespace astia::intel8265 {
         if (payload == nullptr || length < mpdu_start_bytes + ies_offset)
             return;
 
-        const u8* frame     = payload + mpdu_start_bytes;
+        const u8* frame = payload + mpdu_start_bytes;
+
         const usz available = length - mpdu_start_bytes;
 
         // iwl_rx_mpdu_res_start.byte_count carries the frame length at the
@@ -89,11 +90,11 @@ namespace astia::intel8265 {
 
             if (id == ie_ssid) {
                 usz copy = size;
-
                 if (copy > scan_ssid_max)
                     copy = scan_ssid_max;
 
                 copy_bytes(parsed.ssid, frame + start, copy);
+
                 parsed.ssid_length = static_cast<u8>(copy);
             }
             else if (id == ie_ds && size >= 1) {
@@ -106,12 +107,14 @@ namespace astia::intel8265 {
                     usz       at         = 2 + 4; // version, group cipher
                     const usz pair_count = static_cast<usz>(frame[start + at]) |
                                            static_cast<usz>(frame[start + at + 1]) << 8;
+
                     at += 2 + pair_count * 4;
 
                     if (at + 2 <= size) {
                         const usz akm_count = static_cast<usz>(frame[start + at]) |
                                               static_cast<usz>(frame[start + at + 1])
                                                   << 8;
+
                         at += 2;
 
                         if (akm_count != 0 && at + 4 <= size &&
@@ -133,8 +136,9 @@ namespace astia::intel8265 {
                 continue;
 
             if (parsed.ssid_length != 0 || entry.ssid_length == 0) {
-                for (usz byte = 0; byte < scan_ssid_max; ++byte)
+                for (usz byte = 0; byte < scan_ssid_max; ++byte) {
                     entry.ssid[byte] = parsed.ssid[byte];
+                }
 
                 entry.ssid_length = parsed.ssid_length;
             }

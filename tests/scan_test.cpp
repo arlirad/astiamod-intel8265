@@ -23,8 +23,9 @@ namespace {
         usz length = 0;
 
         void add(const u8* data, usz size) {
-            for (usz index = 0; index < size && length < sizeof bytes; ++index)
+            for (usz index = 0; index < size && length < sizeof bytes; ++index) {
                 bytes[length++] = data[index];
+            }
         }
 
         void add_byte(u8 value) {
@@ -44,8 +45,9 @@ namespace {
             add_byte(0x00);
             add_byte(0x00);
 
-            for (usz index = 0; index < 6; ++index)
-                add_byte(0xff); // address 1: broadcast
+            for (usz index = 0; index < 6; ++index) {
+                add_byte(0xff);
+            } // address 1: broadcast
 
             add(bssid, 6); // address 2
             add(bssid, 6); // address 3
@@ -53,8 +55,10 @@ namespace {
             add_byte(0x00); // sequence control
 
             // Fixed parameters: timestamp, beacon interval, capability.
-            for (usz index = 0; index < 8; ++index)
+            for (usz index = 0; index < 8; ++index) {
                 add_byte(0);
+            }
+
             add_byte(0x64);
             add_byte(0x00);
             add_byte(0x01);
@@ -65,8 +69,9 @@ namespace {
             add_byte(id);
             add_byte(static_cast<u8>(size));
 
-            for (usz index = 0; index < size; ++index)
+            for (usz index = 0; index < size; ++index) {
                 add_byte(data[index]);
+            }
         }
 
         /// Turn the frame into an REPLY_RX_MPDU payload: 4-byte res_start
@@ -78,8 +83,9 @@ namespace {
             out[out_length++] = 0;
             out[out_length++] = 0;
 
-            for (usz index = 0; index < frame.length; ++index)
+            for (usz index = 0; index < frame.length; ++index) {
                 out[out_length++] = frame.bytes[index];
+            }
         }
     };
 
@@ -92,19 +98,24 @@ namespace {
         frame.header(0x08, bssid_1);
 
         const u8 ssid[] = "Hewelianum_Biurowa";
+
         frame.ie(0, ssid, 18);
 
         const u8 channel = 11;
+
         frame.ie(3, &channel, 1);
 
         const u8 rsn[] = {0x01, 0x00};
+
         frame.ie(48, rsn, 2);
 
         u8  mpdu[512];
         usz mpdu_length = 0;
+
         builder::to_mpdu(frame, mpdu, mpdu_length);
 
         scan_table table;
+
         table.add_mpdu(mpdu, mpdu_length);
 
         check(table.count() == 1, "one beacon is recorded");
@@ -125,9 +136,11 @@ namespace {
         first.header(0x05, bssid_1);
 
         const u8 ssid[] = "open-network";
+
         first.ie(0, ssid, 12);
 
         const u8 channel = 6;
+
         first.ie(3, &channel, 1);
 
         builder second;
@@ -135,9 +148,11 @@ namespace {
         second.header(0x05, bssid_1);
 
         const u8 empty[] = {0};
+
         second.ie(0, empty, 0);
 
         const u8 channel_2 = 6;
+
         second.ie(3, &channel_2, 1);
 
         builder third;
@@ -145,9 +160,11 @@ namespace {
         third.header(0x05, bssid_2);
 
         const u8 hidden[] = {0};
+
         third.ie(0, hidden, 0);
 
         const u8 channel_3 = 1;
+
         third.ie(3, &channel_3, 1);
 
         u8  mpdu[512];
@@ -181,8 +198,9 @@ namespace {
         data.add_byte(0x08);
         data.add_byte(0x01);
 
-        for (usz index = 0; index < 64; ++index)
+        for (usz index = 0; index < 64; ++index) {
             data.add_byte(0);
+        }
 
         u8  mpdu[512];
         usz mpdu_length = 0;
@@ -190,6 +208,7 @@ namespace {
         builder::to_mpdu(data, mpdu, mpdu_length);
 
         scan_table table;
+
         table.add_mpdu(mpdu, mpdu_length);
 
         check(table.count() == 0, "data frames are ignored");
@@ -208,6 +227,7 @@ namespace {
         frame.header(0x08, bssid_1);
 
         const u8 ssid[] = "cut";
+
         frame.ie(0, ssid, 3);
 
         // An element whose declared length runs past the frame.
@@ -217,9 +237,11 @@ namespace {
 
         u8  mpdu[512];
         usz mpdu_length = 0;
+
         builder::to_mpdu(frame, mpdu, mpdu_length);
 
         scan_table table;
+
         table.add_mpdu(mpdu, mpdu_length);
 
         check(table.count() == 1, "frame with a truncated element is parsed");
@@ -234,7 +256,8 @@ namespace {
         usz mpdu_length = 0;
 
         for (usz index = 0; index < scan_bss_max + 4; ++index) {
-            u8      bssid[6] = {0x02, 0x00, 0x00, 0x00, 0x00, static_cast<u8>(index + 1)};
+            u8 bssid[6] = {0x02, 0x00, 0x00, 0x00, 0x00, static_cast<u8>(index + 1)};
+
             builder frame;
 
             frame.header(0x08, bssid);

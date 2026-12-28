@@ -158,10 +158,12 @@ namespace astia::intel8265 {
         bool                   _pairwise_valid    = false;
         u8                     _pairwise_key[16]{};
         u64                    _tx_pn = 1;
+
         struct pending_data_tx {
             bool                   used = false;
             astia::net::tx_request request{};
         };
+
         pending_data_tx _pending_data_tx[astia::intel8265::tx_queue::slots]{};
         u8              _tx_frame[1600]{};
         u8              _rx_frame[1514]{};

@@ -133,20 +133,23 @@ namespace astia::intel8265 {
         using logs = astia::log::context<"intel8265">;
 
         span<u8> tfd_host;
-        u64      tfd_device = 0;
+
+        u64 tfd_device = 0;
 
         if (!_dma.region(region_aux_tfd, slots * tfd_bytes, tfd_host, tfd_device))
             return false;
 
         span<u8> first_host;
-        u64      first_device = 0;
+
+        u64 first_device = 0;
 
         if (!_dma.region(region_aux_first, slots * aux_first_bytes, first_host,
                          first_device))
             return false;
 
         span<u8> data_host;
-        u64      data_device = 0;
+
+        u64 data_device = 0;
 
         if (!_dma.region(region_aux_data, slots * aux_slot_bytes, data_host, data_device))
             return false;
@@ -321,32 +324,38 @@ namespace astia::intel8265 {
         tx[19] = 0;
 
         if (key != nullptr) {
-            for (usz index = 0; index < 16; ++index)
+            for (usz index = 0; index < 16; ++index) {
                 tx[20 + index] = key[index];
+            }
         }
 
         put_le32(tx + 40, 0xffffffffu); // life_time infinite
-        tx[49] = 60;                    // rts retry limit
-        tx[50] = 15;                    // data retry limit
-        tx[51] = management ? 8 : 0;    // IWL_MAX_TID_COUNT / non-QoS data TID
+
+        tx[49] = 60;                 // rts retry limit
+        tx[50] = 15;                 // data retry limit
+        tx[51] = management ? 8 : 0; // IWL_MAX_TID_COUNT / non-QoS data TID
 
         put_le16(tx + 52, static_cast<u16>(assoc_req ? 3 : 2));
 
-        for (usz index = 0; index < hdr_len; ++index)
+        for (usz index = 0; index < hdr_len; ++index) {
             tx[56 + index] = frame[index];
+        }
 
         u8* first = _aux_first_host.data() + slot * aux_first_bytes;
 
-        for (usz index = 0; index < aux_first_bytes; ++index)
+        for (usz index = 0; index < aux_first_bytes; ++index) {
             first[index] = 0;
+        }
 
-        for (usz index = 0; index < 20; ++index)
+        for (usz index = 0; index < 20; ++index) {
             first[index] = cmd[index];
+        }
 
         const u64 scratch =
             _aux_first_device + static_cast<u64>(slot) * aux_first_bytes + 4 + 8;
 
         put_le32(tx + 44, static_cast<u32>(scratch));
+
         tx[48] = static_cast<u8>((scratch >> 32) & 0xf);
 
         const usz tb1_len     = 4 + 56 + hdr_len - 20;
@@ -357,19 +366,23 @@ namespace astia::intel8265 {
 
         u8* data = _aux_data_host.data() + slot * aux_slot_bytes;
 
-        for (usz index = 0; index < 256; ++index)
+        for (usz index = 0; index < 256; ++index) {
             data[index] = 0;
+        }
 
-        for (usz index = 0; index < tb1_len; ++index)
+        for (usz index = 0; index < tb1_len; ++index) {
             data[index] = cmd[20 + index];
+        }
 
-        for (usz index = 0; index < payload_len; ++index)
+        for (usz index = 0; index < payload_len; ++index) {
             data[256 + index] = frame[hdr_len + index];
+        }
 
         u8* tfd = _aux_tfd_host.data() + slot * tfd_bytes;
 
-        for (usz index = 0; index < tfd_bytes; ++index)
+        for (usz index = 0; index < tfd_bytes; ++index) {
             tfd[index] = 0;
+        }
 
         u8 num_tbs = 0;
 
@@ -425,7 +438,8 @@ namespace astia::intel8265 {
     void tx_queue::dump_slot(u32 slot) const {
         using logs = astia::log::context<"intel8265">;
 
-        const u8* tfd  = _tfd_host.data() + slot * tfd_bytes;
+        const u8* tfd = _tfd_host.data() + slot * tfd_bytes;
+
         const u32 addr = static_cast<u32>(tfd[4]) | static_cast<u32>(tfd[5]) << 8 |
                          static_cast<u32>(tfd[6]) << 16 | static_cast<u32>(tfd[7]) << 24;
 
@@ -436,6 +450,7 @@ namespace astia::intel8265 {
         if (addr < static_cast<u32>(_cmd_device) ||
             addr + 4 > static_cast<u32>(_cmd_device) + cmd_buffer_bytes) {
             logs::info("slot %x tb=%x bc=%x (outside cmd buffer)", slot, addr, bc);
+
             return;
         }
 
