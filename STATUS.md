@@ -1939,3 +1939,16 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   returned; nothing was rebooted from here.
 - Note: healthy snapshots read int=80000000 fhint=40010000; the stuck
   snapshot reads int=0 fhint=0 (may be timing, not yet conclusive).
+- CORRECTION (supersedes the "post-burst fetch stall" above): the
+  "stall" was OUR OWN binding_probe.  After the engine replay the driver
+  sent BINDING_CONTEXT (0x2b, group 0) with a malformed 28-byte payload;
+  the FW asserted (post-binding err0=6 err1=340a ...), halted, and never
+  fetched the following ECHOs.  The bisect with engine_step_limit
+  1/2/4/8/0 all landed on the same post-binding ECHO, which is why no
+  single replayed command looked like the trigger.
+- With binding_probe disabled, the FULL captured replay + PHY_CONTEXT
+  runs clean: post-engine ECHO served (rd=2f wr=2f), final ECHO replied
+  (rd=30 wr=30), and the driver reaches "radio published".  Every
+  command in the interface sequence is now consumed by the firmware.
+- Next: fix the BINDING_CONTEXT payload against Linux iwlwifi
+  (iwl_mvm_binding_cmd / struct iwl_binding_cmd) and re-enable it.

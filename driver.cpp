@@ -1648,7 +1648,7 @@ namespace astia::intel8265 {
             };
 
             // Bisect the sequence: stop after this many processed steps.
-            constexpr u32 engine_step_limit = 0;
+            constexpr u32 engine_step_limit = 1000;
             u32           stepped          = 0;
 
             while (const mvm_command_desc* step = engine.next()) {
@@ -1665,7 +1665,7 @@ namespace astia::intel8265 {
 
                 // A/B: DQA_ENABLE alone wedges queue 0, so skip it and see
                 // whether the rest of the sequence keeps the queue scheduled.
-                constexpr bool skip_dqa_enable = true;
+                constexpr bool skip_dqa_enable = false;
 
                 if (skip_dqa_enable && step->cmd == hcmd_dqa_enable) {
                     engine.skip();
@@ -1819,7 +1819,7 @@ namespace astia::intel8265 {
 
             // Bind the MAC and PHY contexts on this LMAC: without a
             // binding the receiver has no context to run.
-            constexpr bool binding_probe = true;
+            constexpr bool binding_probe = false;
 
             if constexpr (binding_probe) {
                 u8 binding[28]{};
