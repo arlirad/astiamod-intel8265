@@ -48,8 +48,7 @@ namespace astia::intel8265 {
 
         bool scan() override;
 
-        astia::usz scan_results(astia::wifi::bss_info* out,
-                                astia::usz             capacity) override;
+        astia::usz scan_results(astia::wifi::bss_info* out, astia::usz capacity) override;
 
         bool connect(const char* ssid, const char* passphrase) override;
 
@@ -93,39 +92,38 @@ namespace astia::intel8265 {
         /// Full SCD/FH snapshot at a time point: queue rd/wr/status/context,
         /// SCD enables, FH TSSR status/error, interrupt status, GP_CNTRL and
         /// the raw head TFD (iwlwifi's stuck-TX diagnostics).
-        void log_scd_snapshot(const char* tag);
-        bool send_mvm_command(u8 cmd, u8 group, span<const u8> payload,
-                              u32* status = nullptr);
-        bool run_scan();
-        usz  copy_scan_results(astia::wifi::bss_info* out, usz capacity) const;
-        bool connect_station(const char* ssid, const char* passphrase);
-        bool disconnect_station();
-        bool send_phy_context(u8 action, u8 band, u8 channel);
-        bool send_auth_frame(const scan_bss& target);
-        bool send_assoc_frame(const scan_bss& target);
-        bool install_key(u8 kind, const u8* key, usz length);
-        bool send_eapol_frame(const u8* frame, usz length);
-        void start_data_poll();
-        void stop_data_poll();
-        void poll_data();
+        void        log_scd_snapshot(const char* tag);
+        bool        send_mvm_command(u8 cmd, u8 group, span<const u8> payload,
+                                     u32* status = nullptr);
+        bool        run_scan();
+        usz         copy_scan_results(astia::wifi::bss_info* out, usz capacity) const;
+        bool        connect_station(const char* ssid, const char* passphrase);
+        bool        disconnect_station();
+        bool        send_phy_context(u8 action, u8 band, u8 channel);
+        bool        send_auth_frame(const scan_bss& target);
+        bool        send_assoc_frame(const scan_bss& target);
+        bool        install_key(u8 kind, const u8* key, usz length);
+        bool        send_eapol_frame(const u8* frame, usz length);
+        void        start_data_poll();
+        void        stop_data_poll();
+        void        poll_data();
         static void poll_data_entry(void* context);
         static void kick_tx(void* context);
-        void service_tx();
-        void handle_tx_response(const rx_packet& packet);
-        void handle_rx_data(const rx_packet& packet);
-        bool extract_eapol(const rx_packet& packet, u8* out, usz& length) const;
-        void capture_eapol(const rx_packet& packet);
-        bool pop_eapol(u8* out, usz& length);
-        bool wait_eapol(u32 microseconds, u8* out, usz& length);
-        void emit_eapol_event(const u8* frame, usz length);
-        u32  device_index() const;
-        bool send_paging(const firmware_image& image, u32 paging_size);
-        bool nvm_command(span<const u8> request, span<u8> out,
-                         u16& response_offset, u16& returned, u16& section_size,
-                         u16& status);
+        void        service_tx();
+        void        handle_tx_response(const rx_packet& packet);
+        void        handle_rx_data(const rx_packet& packet);
+        bool        extract_eapol(const rx_packet& packet, u8* out, usz& length) const;
+        void        capture_eapol(const rx_packet& packet);
+        bool        pop_eapol(u8* out, usz& length);
+        bool        wait_eapol(u32 microseconds, u8* out, usz& length);
+        void        emit_eapol_event(const u8* frame, usz length);
+        u32         device_index() const;
+        bool        send_paging(const firmware_image& image, u32 paging_size);
+        bool nvm_command(span<const u8> request, span<u8> out, u16& response_offset,
+                         u16& returned, u16& section_size, u16& status);
         bool read_nvm(u16 section, u16 offset, u16 length, span<u8> out,
-                      u16& response_offset, u16& returned, u16& section_size,
-                      u16& status, u8 target = 0);
+                      u16& response_offset, u16& returned, u16& section_size, u16& status,
+                      u8 target = 0);
         bool write_nvm(u16 section, u16 offset, span<const u8> data, u16& status);
         bool read_nvm_section(u16 section, span<u8> out, u32& total);
 
@@ -153,23 +151,25 @@ namespace astia::intel8265 {
 
         // Station data plane: the netdev is an Ethernet link above the
         // 802.11 station, with CCMP offloaded to the firmware.
-        astia::net::netdev         _netdev{"wln0", this};
-        astia::dev::polled_irq     _data_irq;
-        bool                       _data_polling      = false;
-        bool                       _netdev_registered = false;
-        bool                       _pairwise_valid    = false;
-        u8                         _pairwise_key[16]{};
-        u64                        _tx_pn = 1;
-        struct pending_data_tx {
-            bool                      used = false;
-            astia::net::tx_request    request{};
-        };
-        pending_data_tx            _pending_data_tx[astia::intel8265::tx_queue::slots]{};
-        u8                         _tx_frame[1600]{};
-        u8                         _rx_frame[1514]{};
+        astia::net::netdev     _netdev{"wln0", this};
+        astia::dev::polled_irq _data_irq;
+        bool                   _data_polling      = false;
+        bool                   _netdev_registered = false;
+        bool                   _pairwise_valid    = false;
+        u8                     _pairwise_key[16]{};
+        u64                    _tx_pn = 1;
 
-        radio                      _radio;
-        astia::wifi::device*       _published = nullptr;
+        struct pending_data_tx {
+            bool                   used = false;
+            astia::net::tx_request request{};
+        };
+
+        pending_data_tx _pending_data_tx[astia::intel8265::tx_queue::slots]{};
+        u8              _tx_frame[1600]{};
+        u8              _rx_frame[1514]{};
+
+        radio                _radio;
+        astia::wifi::device* _published = nullptr;
     };
 
     /// Register the PCI driver.  Called from the wifi module entrypoint.

@@ -149,6 +149,7 @@ namespace astia::intel8265 {
             }
 
             const u8* base = _buffers_host.data() + _read * rx_buffer_bytes;
+
             const u32 word = read_le32(base + _read_offset);
 
             if (word == fh_frame_invalid) {
@@ -169,8 +170,9 @@ namespace astia::intel8265 {
 
             record(rx_event_kind::consumed, length, 1);
 
-            for (usz index = 0; index < frame_bytes; ++index)
+            for (usz index = 0; index < frame_bytes; ++index) {
                 out[index] = base[_read_offset + index];
+            }
 
             packet.cmd            = out[4];
             packet.group          = out[5];
@@ -178,8 +180,7 @@ namespace astia::intel8265 {
             packet.payload        = out.data() + 8;
             packet.payload_length = length - sizeof(u32);
 
-            _read_offset +=
-                (frame_bytes + fh_frame_align - 1) & ~(fh_frame_align - 1);
+            _read_offset += (frame_bytes + fh_frame_align - 1) & ~(fh_frame_align - 1);
 
             if (_read_offset >= rx_buffer_bytes)
                 advance();
@@ -232,6 +233,7 @@ namespace astia::intel8265 {
                        static_cast<unsigned long long>(_status_device));
             astia::log::flush();
         }
+
         _link.write(fh_rscsr_chnl0_stts_wptr, static_cast<u32>(_status_device >> 4));
 
         _link.write(fh_mem_rcsr_chnl0_config,
