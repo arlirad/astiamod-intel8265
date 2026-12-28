@@ -153,7 +153,7 @@ namespace astia::intel8265 {
 
         // Station data plane: the netdev is an Ethernet link above the
         // 802.11 station, with CCMP offloaded to the firmware.
-        astia::net::netdev         _netdev{"wlan0", this};
+        astia::net::netdev         _netdev{"wln0", this};
         astia::dev::polled_irq     _data_irq;
         bool                       _data_polling      = false;
         bool                       _netdev_registered = false;

@@ -3713,7 +3713,7 @@ namespace astia::intel8265 {
             const auto bound = co_await astia::net::bus::bind(_netdev);
             const bool bound_ok = bound.has_value && bound.value;
 
-            logs::info("netdev wlan0 registered bound=%d", bound_ok ? 1 : 0);
+            logs::info("netdev wln0 registered bound=%d", bound_ok ? 1 : 0);
             astia::log::flush();
         }
 

@@ -2023,12 +2023,12 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   zero, and `wpad list` reports `1 iwl8265 connected`.
 
 - Station data plane verified with dhcpcd on real hardware: the 8265
-  driver publishes an Ethernet netdev (`wlan0`, MTU 1500) bound through
+  driver publishes an Ethernet netdev (`wln0`, MTU 1500) bound through
   `net::bus`, sends/receives 802.11 data frames on DQA queue 5 with CCMP
   offloaded to the firmware (TA/PN header + inline pairwise key in TX_CMD,
   RX accepts firmware-decrypted CCM with MIC_OK), and completes the
-  TX/RX exchange.  `dhcpcd -i wlan0 -1` obtained 192.168.0.6/24, router
+  TX/RX exchange.  `dhcpcd -i wln0 -1` obtained 192.168.0.6/24, router
   192.168.0.1 and DNS 192.168.0.1 via DHCP OFFER/ACK; `netctl` shows the
-  address and default route on wlan0.  Also raised the kernel's
+  address and default route on wln0.  Also raised the kernel's
   cross-module symbol table capacity (the eth/ip/udp/tcp/wifi modules
   together export more than the old 256-symbol limit).
