@@ -26,10 +26,10 @@ namespace {
 
     class fake_dma final : public dma_regions {
         public:
-        static constexpr usz slot_bytes = 0x40000;
+        static constexpr usz slot_bytes = 0x200000;
         static constexpr usz slot_max   = 8;
 
-        u8  storage[slot_bytes * slot_max]{};
+        inline static u8 storage[slot_bytes * slot_max]{};
         u64 base    = 0x3'0000'0000ull;
         usz regions = 0;
         usz fail_at = 0;

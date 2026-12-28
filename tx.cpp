@@ -15,7 +15,10 @@ namespace astia::intel8265 {
     } // namespace
 
     namespace {
-        constexpr usz cmd_slot_bytes   = 256;
+        // One command per slot: a slot must hold the header plus the
+        // largest host-command payload (the GT PHY DB sections reach
+        // 2060 bytes with type and length).
+        constexpr usz cmd_slot_bytes   = 4096;
         constexpr usz cmd_buffer_bytes = tx_queue::slots * cmd_slot_bytes;
         constexpr u32 dma_hi_mask      = 0xf;
     } // namespace

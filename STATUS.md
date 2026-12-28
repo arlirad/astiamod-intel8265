@@ -1239,3 +1239,8 @@
   (the 0x922 assert), and the runtime PHY_DB asserts right after the
   first command.  Covered now by intel8265_tx_unit/test_payload_lands_in_
   its_slot (red/green verified: it fails with the old line).
+- Command slot enlarged from 256 to 4096 bytes: the largest host-command
+  payload we send is the GT PHY DB TXP section (2056 + 4 + 8 header
+  bytes), and send() silently refused anything above the old slot, which
+  is why the runtime PHY DB replay only ever transmitted the 36-byte
+  type-1 section.  The tx unit's fake DMA storage is now static (16 MB).
