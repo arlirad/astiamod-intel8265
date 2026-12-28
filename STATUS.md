@@ -1961,3 +1961,10 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   (record id 0x340a).  With the 24-byte V1 payload the firmware replies
   (rx cmd=2b group=0 len=8), the error table stays zero, the post-engine
   and final ECHOs are served, and the driver reaches "radio published".
+- SCAN NOW WORKS (blocked earlier only by the binding stall): with the
+  V1 binding fix and scan_probe enabled, SCAN_CFG (0x0c) is acknowledged,
+  SCAN_REQUEST (0x0d group 1) is consumed (rd/wr 30->31, error table
+  stays zero), the firmware sends cmd=0x0d group=1, and 10 RX frames
+  arrive in the 10 s drain: 0xc0 (len 76) / 0xc1 (len 352, 284, 408)
+  pairs plus 0xc9 len 8 [0x5504c], matching the GT scan signature.  The
+  run still reaches "radio published".

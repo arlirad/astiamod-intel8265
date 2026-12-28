@@ -1856,7 +1856,7 @@ namespace astia::intel8265 {
 
         // Scan probe: send the captured scan request and drain the RX ring
         // for the firmware's scan notifications.
-        constexpr bool scan_probe = false;
+        constexpr bool scan_probe = true;
 
         if constexpr (scan_probe) {
             // iwl_mvm_config_scan sends SCAN_CFG before each UMAC scan; the
