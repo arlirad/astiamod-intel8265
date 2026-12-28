@@ -213,10 +213,10 @@ namespace astia::intel8265 {
             const u32 radio  = radio_cfg_phy_config;
             u32       value  = read(csr_hw_if_config);
 
-            value &= ~(hw_if_config_mac_dash | hw_if_config_mac_step |
-                       hw_if_config_mac_si | hw_if_config_radio_si |
-                       hw_if_config_phy_type | hw_if_config_phy_dash |
-                       hw_if_config_phy_step);
+            value &=
+                ~(hw_if_config_mac_dash | hw_if_config_mac_step | hw_if_config_mac_si |
+                  hw_if_config_radio_si | hw_if_config_phy_type | hw_if_config_phy_dash |
+                  hw_if_config_phy_step);
             value |= (hw_rev & 0x3) | (((hw_rev >> 2) & 0x3) << 2);
             value |= ((radio & 0x3) << 10) | (((radio >> 4) & 0x3) << 12) |
                      (((radio >> 2) & 0x3) << 14);

@@ -13,12 +13,13 @@
 #include "dma.hpp"
 #include "firmware.hpp"
 #include "firmware_loader.hpp"
+#include "kernel_services.hpp"
 #include "mvm.hpp"
 #include "nvm_gt.hpp"
 #include "phy_db_gt.hpp"
-#include "scan_gt.hpp"
 #include "registers.hpp"
 #include "rx.hpp"
+#include "scan_gt.hpp"
 
 namespace {
     using logs = astia::log::context<"intel8265">;
@@ -35,44 +36,50 @@ namespace astia::intel8265 {
 
         // MAC_CONTEXT 0, captured from stock iwlwifi (GT).
         constexpr u8 mac_ctx_capture_0[] = {
-            0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x0f, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00,
         };
 
         // MAC_CONTEXT 1, captured from stock iwlwifi (GT).
         constexpr u8 mac_ctx_capture_1[] = {
-            0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x0f, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00,
         };
 
         // MAC_CONTEXT 2, captured from stock iwlwifi (GT).
         constexpr u8 mac_ctx_capture_2[] = {
-            0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x0f, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03,
-            0x02, 0x01, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03, 0x02, 0x02, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03,
-            0x02, 0x04, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03, 0x02, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03, 0x02,
+            0x01, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03, 0x02, 0x02, 0x00, 0x00, 0x0f, 0x00,
+            0xff, 0x03, 0x02, 0x04, 0x00, 0x00, 0x0f, 0x00, 0xff, 0x03, 0x02, 0x08, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00,
         };
         struct mac_ctx_capture {
             const u8* data = nullptr;
@@ -330,8 +337,7 @@ namespace astia::intel8265 {
                        static_cast<unsigned>(state.pending_idx),
                        static_cast<unsigned>(state.stored_ch),
                        static_cast<unsigned>(state.active_ci),
-                       static_cast<unsigned>(state.pending_ci),
-                       state.ok ? 1 : 0);
+                       static_cast<unsigned>(state.pending_ci), state.ok ? 1 : 0);
 
             if (_link.grab_nic_access()) {
                 u32 iface[8]{};
@@ -339,24 +345,17 @@ namespace astia::intel8265 {
 
                 (void) _link.read_mem(0x8137bc, iface, 8);
                 (void) _link.read_mem(0x807618, bind, 12);
-                logs::info("iface %s: %x %x %x %x %x %x %x %x", tag,
-                           static_cast<unsigned>(iface[0]),
-                           static_cast<unsigned>(iface[1]),
-                           static_cast<unsigned>(iface[2]),
-                           static_cast<unsigned>(iface[3]),
-                           static_cast<unsigned>(iface[4]),
-                           static_cast<unsigned>(iface[5]),
-                           static_cast<unsigned>(iface[6]),
-                           static_cast<unsigned>(iface[7]));
+                logs::info(
+                    "iface %s: %x %x %x %x %x %x %x %x", tag,
+                    static_cast<unsigned>(iface[0]), static_cast<unsigned>(iface[1]),
+                    static_cast<unsigned>(iface[2]), static_cast<unsigned>(iface[3]),
+                    static_cast<unsigned>(iface[4]), static_cast<unsigned>(iface[5]),
+                    static_cast<unsigned>(iface[6]), static_cast<unsigned>(iface[7]));
                 logs::info("bind %s: %x %x %x %x %x %x %x %x %x %x", tag,
-                           static_cast<unsigned>(bind[0]),
-                           static_cast<unsigned>(bind[1]),
-                           static_cast<unsigned>(bind[2]),
-                           static_cast<unsigned>(bind[3]),
-                           static_cast<unsigned>(bind[4]),
-                           static_cast<unsigned>(bind[5]),
-                           static_cast<unsigned>(bind[6]),
-                           static_cast<unsigned>(bind[7]),
+                           static_cast<unsigned>(bind[0]), static_cast<unsigned>(bind[1]),
+                           static_cast<unsigned>(bind[2]), static_cast<unsigned>(bind[3]),
+                           static_cast<unsigned>(bind[4]), static_cast<unsigned>(bind[5]),
+                           static_cast<unsigned>(bind[6]), static_cast<unsigned>(bind[7]),
                            static_cast<unsigned>(bind[8]),
                            static_cast<unsigned>(bind[9]));
 
@@ -527,9 +526,8 @@ namespace astia::intel8265 {
 
             const bool sent =
                 send_mvm_command(0x1d, 0x0, span<const u8>(scd, sizeof scd));
-            logs::info("connect: scd q5 started=%d sent=%d int=%x",
-                       started ? 1 : 0, sent ? 1 : 0,
-                       static_cast<unsigned>(_link.read(csr_int)));
+            logs::info("connect: scd q5 started=%d sent=%d int=%x", started ? 1 : 0,
+                       sent ? 1 : 0, static_cast<unsigned>(_link.read(csr_int)));
             astia::log::flush();
         }
 
@@ -600,8 +598,7 @@ namespace astia::intel8265 {
                             auth_from_target = false;
                     }
 
-                    if (flen >= 24 && (frame[0] & 0xfc) == 0xb0 &&
-                        auth_from_target) {
+                    if (flen >= 24 && (frame[0] & 0xfc) == 0xb0 && auth_from_target) {
                         const u32 status = flen >= 30 ? (static_cast<u32>(frame[28]) |
                                                          static_cast<u32>(frame[29]) << 8)
                                                       : 0xffff;
@@ -666,17 +663,14 @@ namespace astia::intel8265 {
                             assoc_from_target = false;
                     }
 
-                    if (flen >= 24 && (frame[0] & 0xfc) == 0x10 &&
-                        assoc_from_target) {
-                        assoc_status =
-                            flen >= 28 ? (static_cast<u32>(frame[26]) |
-                                          static_cast<u32>(frame[27]) << 8)
-                                       : 0xffff;
-                        assoc_id = flen >= 30
-                                       ? ((static_cast<u32>(frame[28]) |
-                                           static_cast<u32>(frame[29]) << 8) &
-                                          0x3fff)
-                                       : 0;
+                    if (flen >= 24 && (frame[0] & 0xfc) == 0x10 && assoc_from_target) {
+                        assoc_status = flen >= 28 ? (static_cast<u32>(frame[26]) |
+                                                     static_cast<u32>(frame[27]) << 8)
+                                                  : 0xffff;
+                        assoc_id     = flen >= 30 ? ((static_cast<u32>(frame[28]) |
+                                                  static_cast<u32>(frame[29]) << 8) &
+                                                 0x3fff)
+                                                  : 0;
                         logs::info("connect: assoc reply fc=%x status=%x aid=%x len=%u",
                                    static_cast<unsigned>(frame[0]),
                                    static_cast<unsigned>(assoc_status),
@@ -717,7 +711,7 @@ namespace astia::intel8265 {
             for (usz index = 0; index < sizeof mac_ctx_capture_2; ++index)
                 ctx[index] = mac_ctx_capture_2[index];
 
-            ctx[0x04] = 2; // MODIFY
+            ctx[0x04] = 2;    // MODIFY
             ctx[0x34] = 0x47; // keep data/mgmt RX open through the handshake
             for (usz index = 0; index < 6; ++index)
                 ctx[0x18 + index] = target->bssid[index];
@@ -734,15 +728,15 @@ namespace astia::intel8265 {
             };
 
             // iwl_mac_data_sta starts at offset 0x64.
-            put(0x64, 1);          // is_assoc
-            put(0x74, bi);         // beacon interval (TU)
-            put(0x7c, dtim);       // DTIM interval (TU)
-            put(0x84, listen);     // listen interval
-            put(0x88, assoc_id);   // association ID
+            put(0x64, 1);        // is_assoc
+            put(0x74, bi);       // beacon interval (TU)
+            put(0x7c, dtim);     // DTIM interval (TU)
+            put(0x84, listen);   // listen interval
+            put(0x88, assoc_id); // association ID
 
-            u32 status = 0;
-            const bool ctx_sent = send_mvm_command(
-                0x28, 0x0, span<const u8>(ctx, sizeof ctx), &status);
+            u32        status = 0;
+            const bool ctx_sent =
+                send_mvm_command(0x28, 0x0, span<const u8>(ctx, sizeof ctx), &status);
             logs::info("connect: assoc mac ctx sent=%d st=%x", ctx_sent ? 1 : 0,
                        static_cast<unsigned>(status));
             astia::log::flush();
@@ -759,25 +753,24 @@ namespace astia::intel8265 {
         {
             u8 add[48]{};
 
-            add[0]  = 1;    // STA_MODE_MODIFY
-            add[2]  = 0xff; // tid_disable_tx
-            add[3]  = 0xff;
+            add[0] = 1;    // STA_MODE_MODIFY
+            add[2] = 0xff; // tid_disable_tx
+            add[3] = 0xff;
             for (usz index = 0; index < 6; ++index)
                 add[8 + index] = target->bssid[index];
             add[16] = 0;    // sta_id
             add[17] = 0;    // modify_mask
             add[26] = 0x02; // station_flags_msk
             add[27] = 0x3c;
-            add[35] = 0;    // station_type IWL_STA_LINK
+            add[35] = 0; // station_type IWL_STA_LINK
             add[36] = static_cast<u8>(assoc_id);
             add[37] = static_cast<u8>(assoc_id >> 8);
 
-            u32 status = 0;
-            const bool sent = send_mvm_command(
-                0x18, 0x0, span<const u8>(add, sizeof add), &status);
-            logs::info("connect: assoc sta sent=%d aid=%x st=%x",
-                       sent ? 1 : 0, static_cast<unsigned>(assoc_id),
-                       static_cast<unsigned>(status));
+            u32        status = 0;
+            const bool sent =
+                send_mvm_command(0x18, 0x0, span<const u8>(add, sizeof add), &status);
+            logs::info("connect: assoc sta sent=%d aid=%x st=%x", sent ? 1 : 0,
+                       static_cast<unsigned>(assoc_id), static_cast<unsigned>(status));
             astia::log::flush();
 
             if (!sent || (status & 0xff) != 1) {
@@ -795,9 +788,9 @@ namespace astia::intel8265 {
 
             build_scd_queue_cfg_cmd(0, 0, 8, 5, 0, 0, 3, 0, 0, scd);
 
-            u32 status = 0;
-            bool sent = send_mvm_command(
-                0x1d, 0x0, span<const u8>(scd, sizeof scd), &status);
+            u32  status = 0;
+            bool sent =
+                send_mvm_command(0x1d, 0x0, span<const u8>(scd, sizeof scd), &status);
             (void) _tx.stop_aux();
             logs::info("connect: data scd disable sent=%d st=%x", sent ? 1 : 0,
                        static_cast<unsigned>(status));
@@ -807,11 +800,9 @@ namespace astia::intel8265 {
             build_scd_queue_cfg_cmd(0, 0, 0, 5, 1, 0, 3, 0x40, 0, scd);
 
             status = 0;
-            sent = send_mvm_command(
-                0x1d, 0x0, span<const u8>(scd, sizeof scd), &status);
-            logs::info("connect: data scd q5 started=%d sent=%d st=%x",
-                       started ? 1 : 0, sent ? 1 : 0,
-                       static_cast<unsigned>(status));
+            sent = send_mvm_command(0x1d, 0x0, span<const u8>(scd, sizeof scd), &status);
+            logs::info("connect: data scd q5 started=%d sent=%d st=%x", started ? 1 : 0,
+                       sent ? 1 : 0, static_cast<unsigned>(status));
             astia::log::flush();
 
             if (!started || !sent) {
@@ -825,7 +816,8 @@ namespace astia::intel8265 {
 
         _connected = true;
 
-        logs::info("connect: associated aid=%x cipher=%u", static_cast<unsigned>(assoc_id),
+        logs::info("connect: associated aid=%x cipher=%u",
+                   static_cast<unsigned>(assoc_id),
                    static_cast<unsigned>(target->cipher));
         astia::log::flush();
 
@@ -847,7 +839,8 @@ namespace astia::intel8265 {
             have_eapol = wait_eapol(2000000, eapol_frame, eapol_length);
 
         if (have_eapol) {
-            logs::info("connect: initial eapol len=%u", static_cast<unsigned>(eapol_length));
+            logs::info("connect: initial eapol len=%u",
+                       static_cast<unsigned>(eapol_length));
             astia::log::flush();
             emit_eapol_event(eapol_frame, eapol_length);
         }
@@ -887,8 +880,7 @@ namespace astia::intel8265 {
             return false;
 
         const u8* payload = packet.payload;
-        const usz flen    = static_cast<usz>(payload[0]) |
-                         static_cast<usz>(payload[1]) << 8;
+        const usz flen = static_cast<usz>(payload[0]) | static_cast<usz>(payload[1]) << 8;
 
         if (flen < 24 || flen + 4 > packet.payload_length)
             return false;
@@ -962,14 +954,14 @@ namespace astia::intel8265 {
         if (_eapol_count == 0 || out == nullptr)
             return false;
 
-        const u8 slot = _eapol_head;
+        const u8  slot = _eapol_head;
         const usz size = _eapol_sizes[slot];
 
         for (usz index = 0; index < size; ++index)
             out[index] = _eapol_frames[slot][index];
 
-        length       = size;
-        _eapol_head  = static_cast<u8>((_eapol_head + 1) % 4);
+        length      = size;
+        _eapol_head = static_cast<u8>((_eapol_head + 1) % 4);
         --_eapol_count;
 
         return true;
@@ -1017,9 +1009,8 @@ namespace astia::intel8265 {
             astia::net::broadcast_netlink_event(ASTIA_NL_WIFI_EAPOL, &message);
 
         logs::info("eapol event index=%u len=%u delivered=%d type=%u",
-                   static_cast<unsigned>(message.index),
-                   static_cast<unsigned>(length), delivered ? 1 : 0,
-                   static_cast<unsigned>(length > 1 ? frame[1] : 0));
+                   static_cast<unsigned>(message.index), static_cast<unsigned>(length),
+                   delivered ? 1 : 0, static_cast<unsigned>(length > 1 ? frame[1] : 0));
         astia::log::flush();
     }
 
@@ -1041,8 +1032,8 @@ namespace astia::intel8265 {
         u16 flags = static_cast<u16>(0x0002 | 0x0008); // CCM | WEP_KEY_MAP
 
         if (group) {
-            flags |= static_cast<u16>(1u << 8);      // key index 1
-            flags |= static_cast<u16>(1u << 14);     // multicast
+            flags |= static_cast<u16>(1u << 8);  // key index 1
+            flags |= static_cast<u16>(1u << 14); // multicast
         }
 
         cmd[2] = static_cast<u8>(flags);
@@ -1051,9 +1042,9 @@ namespace astia::intel8265 {
         for (usz index = 0; index < length; ++index)
             cmd[4 + index] = key[index];
 
-        u32 status = 0;
-        const bool sent = send_mvm_command(
-            0x17, 0x0, span<const u8>(cmd, sizeof cmd), &status);
+        u32        status = 0;
+        const bool sent =
+            send_mvm_command(0x17, 0x0, span<const u8>(cmd, sizeof cmd), &status);
 
         logs::info("key install kind=%u len=%u sent=%d st=%x",
                    static_cast<unsigned>(kind), static_cast<unsigned>(length),
@@ -1095,8 +1086,7 @@ namespace astia::intel8265 {
             data_frame[16 + index] = _current.bssid[index];
         }
 
-        static constexpr u8 llc[8] = {0xaa, 0xaa, 0x03, 0x00,
-                                      0x00, 0x00, 0x88, 0x8e};
+        static constexpr u8 llc[8] = {0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x88, 0x8e};
 
         for (usz index = 0; index < sizeof llc; ++index)
             data_frame[24 + index] = llc[index];
@@ -1106,8 +1096,7 @@ namespace astia::intel8265 {
 
         const u32 rate = _current.channel > 14 ? 0x400du : 0x420au;
 
-        if (!_tx.send_frame(
-                span<const u8>(data_frame, 24 + 8 + length), 0, rate))
+        if (!_tx.send_frame(span<const u8>(data_frame, 24 + 8 + length), 0, rate))
             return false;
 
         // Only EAPOL-Key message 2 (non-secure) expects message 3 back.
@@ -1120,8 +1109,8 @@ namespace astia::intel8265 {
             expects_reply = (key_info & 0x0200) == 0;
         }
 
-        logs::info("eapol send len=%u expect=%d",
-                   static_cast<unsigned>(length), expects_reply ? 1 : 0);
+        logs::info("eapol send len=%u expect=%d", static_cast<unsigned>(length),
+                   expects_reply ? 1 : 0);
         astia::log::flush();
 
         if (expects_reply) {
@@ -1187,9 +1176,8 @@ namespace astia::intel8265 {
         astia::net::tx_request request{};
 
         while (_netdev.tx().dequeue(request)) {
-            const bool valid = _connected && _pairwise_valid &&
-                               request.data != nullptr && request.length >= 14 &&
-                               request.length <= 14 + 1500;
+            const bool valid = _connected && _pairwise_valid && request.data != nullptr &&
+                               request.length >= 14 && request.length <= 14 + 1500;
 
             if (!valid) {
                 _netdev.tx().complete(request, -EIO);
@@ -1246,7 +1234,7 @@ namespace astia::intel8265 {
 
             const usz frame_len = 40 + payload;
             const u32 rate      = _current.channel > 14 ? 0x400du : 0x420au;
-            u8        slot      = 0;
+            u32       slot      = 0;
 
             if (!_tx.send_frame(span<const u8>(out, frame_len), 0, rate, 0x02,
                                 _pairwise_key, &slot)) {
@@ -1262,7 +1250,6 @@ namespace astia::intel8265 {
                 _netdev.tx().complete(request, -EIO);
                 continue;
             }
-
         }
     }
 
@@ -1271,14 +1258,13 @@ namespace astia::intel8265 {
             return;
 
         const u8* r    = packet.payload;
-        const u8  slot = r[24];
+        const u32 slot = r[24];
 
         if (slot >= tx_queue::slots || !_pending_data_tx[slot].used)
             return;
 
-        const u16 status = static_cast<u16>(r[36]) |
-                           static_cast<u16>(r[37]) << 8;
-        const bool ok = (status & 0xff) == 1 || (status & 0xff) == 2;
+        const u16  status = static_cast<u16>(r[36]) | static_cast<u16>(r[37]) << 8;
+        const bool ok     = (status & 0xff) == 1 || (status & 0xff) == 2;
 
         _pending_data_tx[slot].used = false;
 
@@ -1294,18 +1280,15 @@ namespace astia::intel8265 {
             return;
 
         const u8* payload = packet.payload;
-        const usz flen    = static_cast<usz>(payload[0]) |
-                         static_cast<usz>(payload[1]) << 8;
+        const usz flen = static_cast<usz>(payload[0]) | static_cast<usz>(payload[1]) << 8;
 
         if (flen < 24 || 4 + flen + 4 > packet.payload_length)
             return;
 
-        const u8* frame = payload + 4;
-        const u8* sp    = payload + 4 + flen;
-        const u32 status = static_cast<u32>(sp[0]) |
-                           static_cast<u32>(sp[1]) << 8 |
-                           static_cast<u32>(sp[2]) << 16 |
-                           static_cast<u32>(sp[3]) << 24;
+        const u8* frame  = payload + 4;
+        const u8* sp     = payload + 4 + flen;
+        const u32 status = static_cast<u32>(sp[0]) | static_cast<u32>(sp[1]) << 8 |
+                           static_cast<u32>(sp[2]) << 16 | static_cast<u32>(sp[3]) << 24;
 
         const u8 fc0 = frame[0];
         const u8 fc1 = frame[1];
@@ -1421,7 +1404,7 @@ namespace astia::intel8265 {
     }
 
     bool driver::send_assoc_frame(const scan_bss& target) {
-        u8 frame[128]{};
+        u8  frame[128]{};
         usz pos = 0;
 
         frame[0] = 0x00; // association request
@@ -1435,7 +1418,8 @@ namespace astia::intel8265 {
 
         pos = 24;
 
-        const u16 capability = static_cast<u16>(0x0401 | (target.cipher != 0 ? 0x0010 : 0));
+        const u16 capability =
+            static_cast<u16>(0x0401 | (target.cipher != 0 ? 0x0010 : 0));
 
         frame[pos++] = static_cast<u8>(capability);
         frame[pos++] = static_cast<u8>(capability >> 8);
@@ -1448,10 +1432,8 @@ namespace astia::intel8265 {
         for (usz index = 0; index < target.ssid_length; ++index)
             frame[pos++] = target.ssid[index];
 
-        static constexpr u8 rates_24[] = {0x82, 0x84, 0x8b, 0x96,
-                                          0x0c, 0x12, 0x18, 0x24};
-        static constexpr u8 rates_5[]  = {0x8c, 0x12, 0x98, 0x24,
-                                          0xb0, 0x48, 0x60, 0x6c};
+        static constexpr u8 rates_24[] = {0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24};
+        static constexpr u8 rates_5[]  = {0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c};
 
         frame[pos++] = 1; // supported rates
         frame[pos++] = 8;
@@ -1474,9 +1456,8 @@ namespace astia::intel8265 {
 
         if (target.cipher != 0) {
             static constexpr u8 rsn_ccmp_psk[] = {
-                0x30, 20, 1, 0, 0x00, 0x0f, 0xac, 0x04, 1, 0,
-                0x00, 0x0f, 0xac, 0x04, 1, 0,
-                0x00, 0x0f, 0xac, 0x02, 0, 0,
+                0x30, 20,   1,    0, 0x00, 0x0f, 0xac, 0x04, 1,    0, 0x00,
+                0x0f, 0xac, 0x04, 1, 0,    0x00, 0x0f, 0xac, 0x02, 0, 0,
             };
 
             for (usz index = 0; index < sizeof rsn_ccmp_psk; ++index)
@@ -1571,10 +1552,10 @@ namespace astia::intel8265 {
                 static_cast<unsigned>(words[4]), static_cast<unsigned>(words[5]),
                 static_cast<unsigned>(words[6]), static_cast<unsigned>(words[7]),
                 static_cast<unsigned>(bss.channel), static_cast<unsigned>(bss.cipher),
-                static_cast<unsigned>(bss.akm),
-                static_cast<unsigned>(bss.bssid[0]), static_cast<unsigned>(bss.bssid[1]),
-                static_cast<unsigned>(bss.bssid[2]), static_cast<unsigned>(bss.bssid[3]),
-                static_cast<unsigned>(bss.bssid[4]), static_cast<unsigned>(bss.bssid[5]));
+                static_cast<unsigned>(bss.akm), static_cast<unsigned>(bss.bssid[0]),
+                static_cast<unsigned>(bss.bssid[1]), static_cast<unsigned>(bss.bssid[2]),
+                static_cast<unsigned>(bss.bssid[3]), static_cast<unsigned>(bss.bssid[4]),
+                static_cast<unsigned>(bss.bssid[5]));
         }
 
         astia::log::flush();
@@ -1589,7 +1570,7 @@ namespace astia::intel8265 {
         const usz count = _scan.count() < capacity ? _scan.count() : capacity;
 
         for (usz index = 0; index < count; ++index) {
-            const scan_bss&         source = _scan.at(index);
+            const scan_bss&        source = _scan.at(index);
             astia::wifi::bss_info& target = out[index];
 
             target = {};
@@ -1598,8 +1579,8 @@ namespace astia::intel8265 {
                  byte < astia::wifi::bssid_bytes && byte < sizeof source.bssid; ++byte)
                 target.bssid[byte] = source.bssid[byte];
 
-            for (usz byte = 0;
-                 byte < source.ssid_length && byte < astia::wifi::ssid_max; ++byte)
+            for (usz byte = 0; byte < source.ssid_length && byte < astia::wifi::ssid_max;
+                 ++byte)
                 target.ssid[byte] = source.ssid[byte];
 
             target.ssid_length = source.ssid_length;
@@ -1618,7 +1599,7 @@ namespace astia::intel8265 {
         if (pci == nullptr || _pci != nullptr)
             co_return -ENODEV;
 
-        astia::hw::pci_device* stable = astia::hw::pci_devices().find(pci->device().bdf);
+        astia::hw::pci_device* stable = pci_devices().find(pci->device().bdf);
         if (stable == nullptr)
             co_return -ENODEV;
 
@@ -1734,7 +1715,7 @@ namespace astia::intel8265 {
 
             _link.write_prph(prph_release_cpu_reset, 0);
 
-            u32 zeros[64]{};
+            u32  zeros[64]{};
             bool ok = true;
 
             for (u32 address = 0x800000; address < 0x820000 && ok; address += 0x100)
@@ -1898,649 +1879,658 @@ namespace astia::intel8265 {
         constexpr bool run_init_stage = true;
 
         if constexpr (run_init_stage) {
-        // Stage one: boot the INIT image, like iwlmvm's first
-        // iwl_mvm_load_ucode_wait_alive(IWL_UCODE_INIT).
-        if (!loader.load(parsed.init)) {
-            logs::error("init firmware upload failed");
-            detach();
+            // Stage one: boot the INIT image, like iwlmvm's first
+            // iwl_mvm_load_ucode_wait_alive(IWL_UCODE_INIT).
+            if (!loader.load(parsed.init)) {
+                logs::error("init firmware upload failed");
+                detach();
 
-            co_return -EIO;
-        }
+                co_return -EIO;
+            }
 
-        logs::info("init firmware uploaded sections=%u",
-                   static_cast<unsigned>(parsed.init.count));
-        astia::log::flush();
+            logs::info("init firmware uploaded sections=%u",
+                       static_cast<unsigned>(parsed.init.count));
+            astia::log::flush();
 
-        _link.write(csr_int, 0xffffffff);
+            _link.write(csr_int, 0xffffffff);
 
-        alive_data init_alive;
+            alive_data init_alive;
 
-        if (!_link.wait_alive() || !collect_alive(init_alive)) {
-            // The uCode's context record lives at a fixed address in DCCM,
-            // which survives the crash.  MAC access is not granted while the
-            // crashed uCode holds the clock gated, so re-power the MAC the
-            // same way the hand-off start does before reading it.
-            (void) _link.prepare_card_hw();
-            (void) _link.apm_init();
-            (void) _link.prepare_card_hw();
+            if (!_link.wait_alive() || !collect_alive(init_alive)) {
+                // The uCode's context record lives at a fixed address in DCCM,
+                // which survives the crash.  MAC access is not granted while the
+                // crashed uCode holds the clock gated, so re-power the MAC the
+                // same way the hand-off start does before reading it.
+                (void) _link.prepare_card_hw();
+                (void) _link.apm_init();
+                (void) _link.prepare_card_hw();
 
-            if (_link.grab_nic_access()) {
-                astia::u32 words[32]{};
+                if (_link.grab_nic_access()) {
+                    astia::u32 words[32]{};
 
-                if (_link.read_mem(0x813a6c, words, 32)) {
-                    for (astia::usz base = 0; base < 32; base += 8) {
-                        logs::info("noalive err%u=%x %x %x %x %x %x %x %x",
-                                   static_cast<unsigned>(base),
-                                   static_cast<unsigned>(words[base]),
-                                   static_cast<unsigned>(words[base + 1]),
-                                   static_cast<unsigned>(words[base + 2]),
-                                   static_cast<unsigned>(words[base + 3]),
-                                   static_cast<unsigned>(words[base + 4]),
-                                   static_cast<unsigned>(words[base + 5]),
-                                   static_cast<unsigned>(words[base + 6]),
-                                   static_cast<unsigned>(words[base + 7]));
+                    if (_link.read_mem(0x813a6c, words, 32)) {
+                        for (astia::usz base = 0; base < 32; base += 8) {
+                            logs::info("noalive err%u=%x %x %x %x %x %x %x %x",
+                                       static_cast<unsigned>(base),
+                                       static_cast<unsigned>(words[base]),
+                                       static_cast<unsigned>(words[base + 1]),
+                                       static_cast<unsigned>(words[base + 2]),
+                                       static_cast<unsigned>(words[base + 3]),
+                                       static_cast<unsigned>(words[base + 4]),
+                                       static_cast<unsigned>(words[base + 5]),
+                                       static_cast<unsigned>(words[base + 6]),
+                                       static_cast<unsigned>(words[base + 7]));
+                        }
                     }
+
+                    _link.release_nic_access();
+                    astia::log::flush();
                 }
 
+                logs::error("init firmware did not signal ALIVE");
+                detach();
+
+                co_return -EIO;
+            }
+
+            logs::info("init alive status=%x scd=%x log=%x",
+                       static_cast<unsigned>(init_alive.status),
+                       static_cast<unsigned>(init_alive.scd_base),
+                       static_cast<unsigned>(init_alive.log_event_table));
+            astia::log::flush();
+
+            // The init ALIVE carries the uCode's error event table address.
+            // Dumping it before and after the calibration attempt shows which
+            // entries the uCode writes while it is running (or stuck).
+            dump_error_table("alive", init_alive.error_event_table);
+
+            // Variant: send TX_ANT before any NVM read to see whether the NVM
+            // sequence is what poisons the uCode.
+            constexpr bool ant_before_nvm = false;
+
+            if constexpr (ant_before_nvm) {
+                u8 mvm_command[32];
+
+                build_tx_ant_cmd(3, mvm_command);
+
+                const bool early_ant = send_mvm_command(
+                    hcmd_tx_ant, 0x0, span<const u8>(mvm_command, tx_ant_cmd_bytes));
+
+                logs::info("early ant=%d", early_ant ? 1 : 0);
+                dump_error_table("early-ant", init_alive.error_event_table);
+            }
+
+            (void) _tx.start(init_alive.scd_base);
+
+            // Drain anything the init image reported right after ALIVE, before
+            // the first host command consumes it.
+            {
+                const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                                       _rx_scratch.pages() * astia::mm::heap::page_bytes);
+                rx_packet      notification;
+
+                while (_rx.next_frame(scratch, notification)) {
+                    log_notification(notification);
+                }
+
+                astia::log::flush();
+            }
+
+            // The init image's NVM cache is empty on this card (every
+            // NVM_ACCESS read returns status 0x100), so seed it with the NVM
+            // captured from stock iwlwifi on the same 8265 through NVM_ACCESS
+            // writes before the calibration commands.  This is the path
+            // iwlwifi uses for external NVM files (iwl_mvm_load_nvm_to_nic).
+            // Off by default: the init image answers the first write with
+            // status 0x1000 and stops serving the queue afterwards.
+            constexpr bool seed_nvm_from_gt = false;
+
+            if constexpr (seed_nvm_from_gt) {
+                for (const gt_nvm::section& source : gt_nvm::sections) {
+                    u16  offset = 0;
+                    u16  status = 0;
+                    bool ok     = true;
+
+                    while (offset < source.size) {
+                        const usz remaining = source.size - offset;
+                        const usz chunk     = remaining < 240 ? remaining : 240;
+
+                        if (!write_nvm(source.type, offset,
+                                       span<const u8>(source.data + offset, chunk),
+                                       status) ||
+                            status != 0) {
+                            ok = false;
+                            break;
+                        }
+
+                        offset = static_cast<u16>(offset + chunk);
+                    }
+
+                    logs::info("nvm seed %u ok=%d wrote=%u st=%u",
+                               static_cast<unsigned>(source.type), ok ? 1 : 0,
+                               static_cast<unsigned>(offset),
+                               static_cast<unsigned>(status));
+                    astia::log::flush();
+                }
+            }
+
+            // Compare the MAC registers the OTP gate consults with the values
+            // read from the GT VM (0xA04C80=0xff, 0xA04CCC=0xffffffff).
+            if (_link.grab_nic_access()) {
+                logs::info(
+                    "gate a38000=%x a38004=%x a04c80=%x a04ccc=%x a2c2c0=%x a2c1c0=%x",
+                    static_cast<unsigned>(_link.read_prph(0xa38000)),
+                    static_cast<unsigned>(_link.read_prph(0xa38004)),
+                    static_cast<unsigned>(_link.read_prph(0xa04c80)),
+                    static_cast<unsigned>(_link.read_prph(0xa04ccc)),
+                    static_cast<unsigned>(_link.read_prph(0xa2c2c0)),
+                    static_cast<unsigned>(_link.read_prph(0xa2c1c0)));
                 _link.release_nic_access();
                 astia::log::flush();
             }
 
-            logs::error("init firmware did not signal ALIVE");
-            detach();
+            // NVM builder state: counts at 0x457240, layout at 0x455ca0, the
+            // cache entries at 0x80df28, the bump allocator and the OTP window.
+            constexpr bool dump_nvm_state = false;
 
-            co_return -EIO;
-        }
+            {
+                const auto probe_nvm = [this](const char* tag) {
+                    const bool had_access = _link.nic_awake();
 
-        logs::info("init alive status=%x scd=%x log=%x",
-                   static_cast<unsigned>(init_alive.status),
-                   static_cast<unsigned>(init_alive.scd_base),
-                   static_cast<unsigned>(init_alive.log_event_table));
-        astia::log::flush();
-
-        // The init ALIVE carries the uCode's error event table address.
-        // Dumping it before and after the calibration attempt shows which
-        // entries the uCode writes while it is running (or stuck).
-        dump_error_table("alive", init_alive.error_event_table);
-
-        // Variant: send TX_ANT before any NVM read to see whether the NVM
-        // sequence is what poisons the uCode.
-        constexpr bool ant_before_nvm = false;
-
-        if constexpr (ant_before_nvm) {
-            u8 mvm_command[32];
-
-            build_tx_ant_cmd(3, mvm_command);
-
-            const bool early_ant = send_mvm_command(
-                hcmd_tx_ant, 0x0, span<const u8>(mvm_command, tx_ant_cmd_bytes));
-
-            logs::info("early ant=%d", early_ant ? 1 : 0);
-            dump_error_table("early-ant", init_alive.error_event_table);
-        }
-
-        (void) _tx.start(init_alive.scd_base);
-
-        // Drain anything the init image reported right after ALIVE, before
-        // the first host command consumes it.
-        {
-            const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
-                                   _rx_scratch.pages() * astia::mm::heap::page_bytes);
-            rx_packet      notification;
-
-            while (_rx.next_frame(scratch, notification)) {
-                log_notification(notification);
-            }
-
-            astia::log::flush();
-        }
-
-        // The init image's NVM cache is empty on this card (every
-        // NVM_ACCESS read returns status 0x100), so seed it with the NVM
-        // captured from stock iwlwifi on the same 8265 through NVM_ACCESS
-        // writes before the calibration commands.  This is the path
-        // iwlwifi uses for external NVM files (iwl_mvm_load_nvm_to_nic).
-        // Off by default: the init image answers the first write with
-        // status 0x1000 and stops serving the queue afterwards.
-        constexpr bool seed_nvm_from_gt = false;
-
-        if constexpr (seed_nvm_from_gt) {
-            for (const gt_nvm::section& source : gt_nvm::sections) {
-                u16 offset = 0;
-                u16 status = 0;
-                bool ok    = true;
-
-                while (offset < source.size) {
-                    const usz remaining = source.size - offset;
-                    const usz chunk     = remaining < 240 ? remaining : 240;
-
-                    if (!write_nvm(source.type, offset,
-                                   span<const u8>(source.data + offset, chunk),
-                                   status) ||
-                        status != 0) {
-                        ok = false;
-                        break;
+                    if (!had_access && !_link.grab_nic_access()) {
+                        logs::info("nvm %s no access", tag);
+                        return;
                     }
 
-                    offset = static_cast<u16>(offset + chunk);
-                }
+                    u32 counts[4] = {};
+                    u32 layout[8] = {};
+                    u32 allocator = 0;
 
-                logs::info("nvm seed %u ok=%d wrote=%u st=%u",
-                           static_cast<unsigned>(source.type), ok ? 1 : 0,
-                           static_cast<unsigned>(offset),
-                           static_cast<unsigned>(status));
+                    (void) _link.read_mem(0x457240, counts, 4);
+                    (void) _link.read_mem(0x455ca0, layout, 8);
+                    (void) _link.read_mem(0x81400c, &allocator, 1);
+
+                    logs::info("nvm %s counts=%x %x %x %x alloc=%x", tag,
+                               static_cast<unsigned>(counts[0]),
+                               static_cast<unsigned>(counts[1]),
+                               static_cast<unsigned>(counts[2]),
+                               static_cast<unsigned>(counts[3]),
+                               static_cast<unsigned>(allocator));
+                    logs::info("nvm %s layout=%x %x %x %x %x %x %x %x", tag,
+                               static_cast<unsigned>(layout[0]),
+                               static_cast<unsigned>(layout[1]),
+                               static_cast<unsigned>(layout[2]),
+                               static_cast<unsigned>(layout[3]),
+                               static_cast<unsigned>(layout[4]),
+                               static_cast<unsigned>(layout[5]),
+                               static_cast<unsigned>(layout[6]),
+                               static_cast<unsigned>(layout[7]));
+
+                    for (u32 bank = 0; bank < 4; ++bank) {
+                        for (u16 section = 0; section < 16; ++section) {
+                            u32 entry[5] = {};
+
+                            (void) _link.read_mem(
+                                0x80df28 + bank * 0x140 + section * 0x14, entry, 5);
+
+                            if (entry[1] == 0)
+                                continue;
+
+                            u32 head[2] = {};
+
+                            (void) _link.read_mem(entry[1], head, 2);
+
+                            logs::info(
+                                "nvm %s b%u s%u type=%x off=%x ptr=%x len=%x fl=%x "
+                                "data=%x %x",
+                                tag, static_cast<unsigned>(bank),
+                                static_cast<unsigned>(section),
+                                static_cast<unsigned>(entry[0] & 0xffff),
+                                static_cast<unsigned>(entry[0] >> 16),
+                                static_cast<unsigned>(entry[1]),
+                                static_cast<unsigned>(entry[2] & 0xffff),
+                                static_cast<unsigned>(entry[3] & 0xffff),
+                                static_cast<unsigned>(head[0]),
+                                static_cast<unsigned>(head[1]));
+                        }
+                    }
+
+                    logs::info("nvm %s otp 20800=%x 2b800=%x 2b804=%x 2b808=%x", tag,
+                               static_cast<unsigned>(_link.read_prph(0xa20800)),
+                               static_cast<unsigned>(_link.read_prph(0xa2b800)),
+                               static_cast<unsigned>(_link.read_prph(0xa2b804)),
+                               static_cast<unsigned>(_link.read_prph(0xa2b808)));
+
+                    if (!had_access)
+                        _link.release_nic_access();
+
+                    astia::log::flush();
+                };
+
+                if constexpr (dump_nvm_state)
+                    probe_nvm("pre");
+            }
+
+            // The init image's OTP read into the NVM cache may still be running
+            // when the host's first NVM_ACCESS arrives (iwlwifi does more host
+            // work between ALIVE and its first NVM read than we do).  Give the
+            // uCode time to finish before the read sequence.
+            _link.delay(200000);
+
+            // iwl_nvm_init: read the NVM sections from the init image before
+            // triggering calibration.  The init image has its own NVM cache, so
+            // this host-side read is optional; when the reads return status 0x100
+            // they may also poison the command queue.
+            constexpr bool read_init_nvm = false;
+
+            // Variant: rebuild the cache from OTP (target 1) before the first
+            // read, to test whether the rebuild path works at all.
+            constexpr bool rebuild_before_read = false;
+
+            if constexpr (rebuild_before_read) {
+                u8  small[8]{};
+                u16 roff = 0, ret = 0, ssize = 0, st = 0;
+
+                const bool rebuild_ok = read_nvm(1, 0, 4, span<u8>(small, sizeof small),
+                                                 roff, ret, ssize, st, 1);
+
+                logs::info("nvm rebuild-first ok=%d st=%x", rebuild_ok ? 1 : 0,
+                           static_cast<unsigned>(st));
                 astia::log::flush();
             }
-        }
 
-        // Compare the MAC registers the OTP gate consults with the values
-        // read from the GT VM (0xA04C80=0xff, 0xA04CCC=0xffffffff).
-        if (_link.grab_nic_access()) {
-            logs::info("gate a38000=%x a38004=%x a04c80=%x a04ccc=%x a2c2c0=%x a2c1c0=%x",
-                       static_cast<unsigned>(_link.read_prph(0xa38000)),
-                       static_cast<unsigned>(_link.read_prph(0xa38004)),
-                       static_cast<unsigned>(_link.read_prph(0xa04c80)),
-                       static_cast<unsigned>(_link.read_prph(0xa04ccc)),
-                       static_cast<unsigned>(_link.read_prph(0xa2c2c0)),
-                       static_cast<unsigned>(_link.read_prph(0xa2c1c0)));
-            _link.release_nic_access();
-            astia::log::flush();
-        }
+            if constexpr (read_init_nvm) {
+                const span<u8> section_data(static_cast<u8*>(_nvm_data.data()),
+                                            _nvm_data.pages() *
+                                                astia::mm::heap::page_bytes);
 
-        // NVM builder state: counts at 0x457240, layout at 0x455ca0, the
-        // cache entries at 0x80df28, the bump allocator and the OTP window.
-        constexpr bool dump_nvm_state = false;
+                const u16 sections[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 
-        {
-            const auto probe_nvm = [this](const char* tag) {
-                const bool had_access = _link.nic_awake();
+                {
+                    for (u32 scan = 0x80de00; scan < 0x80e200; scan += 0x100) {
+                        u32 scan_words[64]{};
 
-                if (!had_access && !_link.grab_nic_access()) {
-                    logs::info("nvm %s no access", tag);
-                    return;
+                        if (!_link.read_mem(scan, scan_words, 64)) {
+                            logs::info("scan %x FAILED", static_cast<unsigned>(scan));
+                            continue;
+                        }
+
+                        for (usz index = 0; index < 64; ++index) {
+                            if (scan_words[index] != 0)
+                                logs::info("scan %x=%x",
+                                           static_cast<unsigned>(scan + index * 4),
+                                           static_cast<unsigned>(scan_words[index]));
+                        }
+                    }
+
+                    astia::log::flush();
                 }
 
-                u32 counts[4] = {};
-                u32 layout[8] = {};
-                u32 allocator = 0;
+                for (u16 section : sections) {
+                    u32 total = 0;
 
-                (void) _link.read_mem(0x457240, counts, 4);
-                (void) _link.read_mem(0x455ca0, layout, 8);
-                (void) _link.read_mem(0x81400c, &allocator, 1);
+                    const bool ok = read_nvm_section(section, section_data, total);
 
-                logs::info("nvm %s counts=%x %x %x %x alloc=%x", tag,
-                           static_cast<unsigned>(counts[0]),
-                           static_cast<unsigned>(counts[1]),
-                           static_cast<unsigned>(counts[2]),
-                           static_cast<unsigned>(counts[3]),
-                           static_cast<unsigned>(allocator));
-                logs::info("nvm %s layout=%x %x %x %x %x %x %x %x", tag,
-                           static_cast<unsigned>(layout[0]),
-                           static_cast<unsigned>(layout[1]),
-                           static_cast<unsigned>(layout[2]),
-                           static_cast<unsigned>(layout[3]),
-                           static_cast<unsigned>(layout[4]),
-                           static_cast<unsigned>(layout[5]),
-                           static_cast<unsigned>(layout[6]),
-                           static_cast<unsigned>(layout[7]));
+                    u32 first = 0;
 
-                for (u32 bank = 0; bank < 4; ++bank) {
-                    for (u16 section = 0; section < 16; ++section) {
+                    if (total >= 4)
+                        first = static_cast<u32>(section_data[0]) |
+                                static_cast<u32>(section_data[1]) << 8 |
+                                static_cast<u32>(section_data[2]) << 16 |
+                                static_cast<u32>(section_data[3]) << 24;
+
+                    u32 entry[5]{};
+                    u32 bump = 0;
+
+                    (void) _link.read_mem(0x80df28 + section * 0x14, entry, 5);
+                    (void) _link.read_mem(0x81400c, &bump, 1);
+
+                    logs::info(
+                        "init nvm %u ok=%d total=%u first=%x entry=%x %x %x %x %x "
+                        "bump=%x",
+                        static_cast<unsigned>(section), ok ? 1 : 0,
+                        static_cast<unsigned>(total), static_cast<unsigned>(first),
+                        static_cast<unsigned>(entry[0]), static_cast<unsigned>(entry[1]),
+                        static_cast<unsigned>(entry[2]), static_cast<unsigned>(entry[3]),
+                        static_cast<unsigned>(entry[4]), static_cast<unsigned>(bump));
+                    astia::log::flush();
+
+                    // Variant: send NVM_ACCESS_COMPLETE (0x88 subcmd 0) between
+                    // reads - the command iwlwifi sends after its NVM reads -
+                    // and see whether the handler accepts the next request.
+                    {
+                        const u8 complete[4] = {0, 0, 0, 0};
+
+                        const bool done =
+                            send_mvm_command(hcmd_nvm_access, 1,
+                                             span<const u8>(complete, sizeof complete));
+
+                        logs::info("nvm complete sent=%d", done ? 1 : 0);
+                        astia::log::flush();
+                    }
+                }
+            }
+
+            dump_error_table("after-nvm", init_alive.error_event_table);
+
+            if constexpr (dump_nvm_state) {
+                const bool had_access = _link.nic_awake();
+
+                if (!had_access && _link.grab_nic_access()) {
+                    u32 counts[4] = {};
+                    u32 layout[8] = {};
+                    u32 allocator = 0;
+
+                    (void) _link.read_mem(0x457240, counts, 4);
+                    (void) _link.read_mem(0x455ca0, layout, 8);
+                    (void) _link.read_mem(0x81400c, &allocator, 1);
+
+                    logs::info("nvm post counts=%x %x %x %x alloc=%x",
+                               static_cast<unsigned>(counts[0]),
+                               static_cast<unsigned>(counts[1]),
+                               static_cast<unsigned>(counts[2]),
+                               static_cast<unsigned>(counts[3]),
+                               static_cast<unsigned>(allocator));
+                    logs::info("nvm post layout=%x %x %x %x %x %x %x %x",
+                               static_cast<unsigned>(layout[0]),
+                               static_cast<unsigned>(layout[1]),
+                               static_cast<unsigned>(layout[2]),
+                               static_cast<unsigned>(layout[3]),
+                               static_cast<unsigned>(layout[4]),
+                               static_cast<unsigned>(layout[5]),
+                               static_cast<unsigned>(layout[6]),
+                               static_cast<unsigned>(layout[7]));
+
+                    const u16 sections[] = {1, 3, 4, 5, 10, 12};
+
+                    for (u16 section : sections) {
                         u32 entry[5] = {};
 
-                        (void) _link.read_mem(0x80df28 + bank * 0x140 + section * 0x14,
-                                              entry, 5);
-
-                        if (entry[1] == 0)
-                            continue;
-
-                        u32 head[2] = {};
-
-                        (void) _link.read_mem(entry[1], head, 2);
-
-                        logs::info("nvm %s b%u s%u type=%x off=%x ptr=%x len=%x fl=%x "
-                                   "data=%x %x",
-                                   tag, static_cast<unsigned>(bank),
+                        (void) _link.read_mem(0x80df28 + section * 0x14, entry, 5);
+                        logs::info("nvm post sec%u type=%x off=%x ptr=%x len=%x fl=%x",
                                    static_cast<unsigned>(section),
                                    static_cast<unsigned>(entry[0] & 0xffff),
                                    static_cast<unsigned>(entry[0] >> 16),
                                    static_cast<unsigned>(entry[1]),
                                    static_cast<unsigned>(entry[2] & 0xffff),
-                                   static_cast<unsigned>(entry[3] & 0xffff),
-                                   static_cast<unsigned>(head[0]),
-                                   static_cast<unsigned>(head[1]));
+                                   static_cast<unsigned>(entry[3] & 0xffff));
                     }
+
+                    logs::info("nvm post otp 20800=%x 2b800=%x 2b804=%x 2b808=%x",
+                               static_cast<unsigned>(_link.read_prph(0xa20800)),
+                               static_cast<unsigned>(_link.read_prph(0xa2b800)),
+                               static_cast<unsigned>(_link.read_prph(0xa2b804)),
+                               static_cast<unsigned>(_link.read_prph(0xa2b808)));
+
+                    if (!had_access)
+                        _link.release_nic_access();
+
+                    astia::log::flush();
                 }
-
-                logs::info("nvm %s otp 20800=%x 2b800=%x 2b804=%x 2b808=%x", tag,
-                           static_cast<unsigned>(_link.read_prph(0xa20800)),
-                           static_cast<unsigned>(_link.read_prph(0xa2b800)),
-                           static_cast<unsigned>(_link.read_prph(0xa2b804)),
-                           static_cast<unsigned>(_link.read_prph(0xa2b808)));
-
-                if (!had_access)
-                    _link.release_nic_access();
-
-                astia::log::flush();
-            };
-
-            if constexpr (dump_nvm_state)
-                probe_nvm("pre");
-        }
-
-        // The init image's OTP read into the NVM cache may still be running
-        // when the host's first NVM_ACCESS arrives (iwlwifi does more host
-        // work between ALIVE and its first NVM read than we do).  Give the
-        // uCode time to finish before the read sequence.
-        _link.delay(200000);
-
-        // iwl_nvm_init: read the NVM sections from the init image before
-        // triggering calibration.  The init image has its own NVM cache, so
-        // this host-side read is optional; when the reads return status 0x100
-        // they may also poison the command queue.
-        constexpr bool read_init_nvm = false;
-
-        // Variant: rebuild the cache from OTP (target 1) before the first
-        // read, to test whether the rebuild path works at all.
-        constexpr bool rebuild_before_read = false;
-
-        if constexpr (rebuild_before_read) {
-            u8        small[8]{};
-            u16       roff = 0, ret = 0, ssize = 0, st = 0;
-
-            const bool rebuild_ok = read_nvm(
-                1, 0, 4, span<u8>(small, sizeof small), roff, ret, ssize, st, 1);
-
-            logs::info("nvm rebuild-first ok=%d st=%x", rebuild_ok ? 1 : 0,
-                       static_cast<unsigned>(st));
-            astia::log::flush();
-        }
-
-        if constexpr (read_init_nvm) {
-            const span<u8> section_data(static_cast<u8*>(_nvm_data.data()),
-                                        _nvm_data.pages() * astia::mm::heap::page_bytes);
-
-            const u16 sections[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
-
-            {
-                for (u32 scan = 0x80de00; scan < 0x80e200; scan += 0x100) {
-                    u32 scan_words[64]{};
-
-                    if (!_link.read_mem(scan, scan_words, 64)) {
-                        logs::info("scan %x FAILED", static_cast<unsigned>(scan));
-                        continue;
-                    }
-
-                    for (usz index = 0; index < 64; ++index) {
-                        if (scan_words[index] != 0)
-                            logs::info("scan %x=%x",
-                                       static_cast<unsigned>(scan + index * 4),
-                                       static_cast<unsigned>(scan_words[index]));
-                    }
-                }
-
-                astia::log::flush();
             }
 
-            for (u16 section : sections) {
-                u32 total = 0;
+            // Let any asynchronous uCode work from the NVM reads settle before
+            // attributing a later assert to TX_ANT.
+            _link.delay(500000);
 
-                const bool ok = read_nvm_section(section, section_data, total);
+            dump_error_table("pre-ant", init_alive.error_event_table);
 
-                u32 first = 0;
+            // Variant: the calibration commands crash the init uCode, so skip
+            // them entirely and hand off from the plain post-NVM state.
+            constexpr bool send_init_calib = true;
 
-                if (total >= 4)
-                    first = static_cast<u32>(section_data[0]) |
-                            static_cast<u32>(section_data[1]) << 8 |
-                            static_cast<u32>(section_data[2]) << 16 |
-                            static_cast<u32>(section_data[3]) << 24;
-
-                u32 entry[5]{};
-                u32 bump = 0;
-
-                (void) _link.read_mem(0x80df28 + section * 0x14, entry, 5);
-                (void) _link.read_mem(0x81400c, &bump, 1);
-
-                logs::info("init nvm %u ok=%d total=%u first=%x entry=%x %x %x %x %x bump=%x",
-                           static_cast<unsigned>(section), ok ? 1 : 0,
-                           static_cast<unsigned>(total),
-                           static_cast<unsigned>(first),
-                           static_cast<unsigned>(entry[0]),
-                           static_cast<unsigned>(entry[1]),
-                           static_cast<unsigned>(entry[2]),
-                           static_cast<unsigned>(entry[3]),
-                           static_cast<unsigned>(entry[4]),
-                           static_cast<unsigned>(bump));
-                astia::log::flush();
-
-                // Variant: send NVM_ACCESS_COMPLETE (0x88 subcmd 0) between
-                // reads - the command iwlwifi sends after its NVM reads -
-                // and see whether the handler accepts the next request.
+            if constexpr (send_init_calib) {
+                // Trigger the init image's calibration phase, as iwlmvm does after
+                // INIT ALIVE: TX_ANT, then PHY_CONFIGURATION.
                 {
-                    const u8 complete[4] = {0, 0, 0, 0};
+                    u8 mvm_command[32];
 
-                    const bool done = send_mvm_command(
-                        hcmd_nvm_access, 1, span<const u8>(complete, sizeof complete));
+                    build_tx_ant_cmd(3, mvm_command);
 
-                    logs::info("nvm complete sent=%d", done ? 1 : 0);
-                    astia::log::flush();
-                }
+                    // Variant: append 8 zero bytes to the TX_ANT payload.  If the
+                    // command FIFO is a shared byte stream, this shifts the
+                    // PHY_CFG handler's 12-byte read by 8 bytes - landing it on
+                    // our PHY_CFG payload word0 0x330018, which has bits
+                    // 16/17/20/21 and would satisfy the antenna-mask check.
+                    constexpr bool ant_pad_8 = false;
 
-            }
-        }
+                    if constexpr (ant_pad_8)
+                        for (usz index = tx_ant_cmd_bytes; index < tx_ant_cmd_bytes + 8;
+                             ++index)
+                            mvm_command[index] = 0;
 
-        dump_error_table("after-nvm", init_alive.error_event_table);
+                    const bool ant =
+                        ant_before_nvm ||
+                        send_mvm_command(
+                            hcmd_tx_ant, 0x0,
+                            span<const u8>(mvm_command, ant_pad_8 ? tx_ant_cmd_bytes + 8
+                                                                  : tx_ant_cmd_bytes));
 
-        if constexpr (dump_nvm_state) {
-            const bool had_access = _link.nic_awake();
+                    dump_error_table("after-ant", init_alive.error_event_table);
 
-            if (!had_access && _link.grab_nic_access()) {
-                u32 counts[4] = {};
-                u32 layout[8] = {};
-                u32 allocator = 0;
+                    // Variant: shift the command stream by 8 bytes with a valid
+                    // ECHO command (4-byte header + 4-byte payload) between
+                    // TX_ANT and PHY_CFG.  If the stream is shared/byte-oriented,
+                    // the PHY_CFG handler's 12-byte read moves from 0x922 to our
+                    // payload word0 0x330018, which satisfies the mask check.
+                    constexpr bool shift_stream_with_echo = false;
 
-                (void) _link.read_mem(0x457240, counts, 4);
-                (void) _link.read_mem(0x455ca0, layout, 8);
-                (void) _link.read_mem(0x81400c, &allocator, 1);
+                    if constexpr (shift_stream_with_echo) {
+                        for (u32 index = 0; index < 2; ++index) {
+                            const bool echoed =
+                                send_mvm_command(hcmd_echo, 0x0, span<const u8>());
 
-                logs::info("nvm post counts=%x %x %x %x alloc=%x", 
-                           static_cast<unsigned>(counts[0]),
-                           static_cast<unsigned>(counts[1]),
-                           static_cast<unsigned>(counts[2]),
-                           static_cast<unsigned>(counts[3]),
-                           static_cast<unsigned>(allocator));
-                logs::info("nvm post layout=%x %x %x %x %x %x %x %x",
-                           static_cast<unsigned>(layout[0]),
-                           static_cast<unsigned>(layout[1]),
-                           static_cast<unsigned>(layout[2]),
-                           static_cast<unsigned>(layout[3]),
-                           static_cast<unsigned>(layout[4]),
-                           static_cast<unsigned>(layout[5]),
-                           static_cast<unsigned>(layout[6]),
-                           static_cast<unsigned>(layout[7]));
-
-                const u16 sections[] = {1, 3, 4, 5, 10, 12};
-
-                for (u16 section : sections) {
-                    u32 entry[5] = {};
-
-                    (void) _link.read_mem(0x80df28 + section * 0x14, entry, 5);
-                    logs::info("nvm post sec%u type=%x off=%x ptr=%x len=%x fl=%x",
-                               static_cast<unsigned>(section),
-                               static_cast<unsigned>(entry[0] & 0xffff),
-                               static_cast<unsigned>(entry[0] >> 16),
-                               static_cast<unsigned>(entry[1]),
-                               static_cast<unsigned>(entry[2] & 0xffff),
-                               static_cast<unsigned>(entry[3] & 0xffff));
-                }
-
-                logs::info("nvm post otp 20800=%x 2b800=%x 2b804=%x 2b808=%x",
-                           static_cast<unsigned>(_link.read_prph(0xa20800)),
-                           static_cast<unsigned>(_link.read_prph(0xa2b800)),
-                           static_cast<unsigned>(_link.read_prph(0xa2b804)),
-                           static_cast<unsigned>(_link.read_prph(0xa2b808)));
-
-                if (!had_access)
-                    _link.release_nic_access();
-
-                astia::log::flush();
-            }
-        }
-
-        // Let any asynchronous uCode work from the NVM reads settle before
-        // attributing a later assert to TX_ANT.
-        _link.delay(500000);
-
-        dump_error_table("pre-ant", init_alive.error_event_table);
-
-        // Variant: the calibration commands crash the init uCode, so skip
-        // them entirely and hand off from the plain post-NVM state.
-        constexpr bool send_init_calib = true;
-
-        if constexpr (send_init_calib) {
-        // Trigger the init image's calibration phase, as iwlmvm does after
-        // INIT ALIVE: TX_ANT, then PHY_CONFIGURATION.
-        {
-            u8 mvm_command[32];
-
-            build_tx_ant_cmd(3, mvm_command);
-
-            // Variant: append 8 zero bytes to the TX_ANT payload.  If the
-            // command FIFO is a shared byte stream, this shifts the
-            // PHY_CFG handler's 12-byte read by 8 bytes - landing it on
-            // our PHY_CFG payload word0 0x330018, which has bits
-            // 16/17/20/21 and would satisfy the antenna-mask check.
-            constexpr bool ant_pad_8 = false;
-
-            if constexpr (ant_pad_8)
-                for (usz index = tx_ant_cmd_bytes; index < tx_ant_cmd_bytes + 8; ++index)
-                    mvm_command[index] = 0;
-
-            const bool ant = ant_before_nvm || send_mvm_command(
-                hcmd_tx_ant, 0x0,
-                span<const u8>(mvm_command,
-                               ant_pad_8 ? tx_ant_cmd_bytes + 8 : tx_ant_cmd_bytes));
-
-            dump_error_table("after-ant", init_alive.error_event_table);
-
-            // Variant: shift the command stream by 8 bytes with a valid
-            // ECHO command (4-byte header + 4-byte payload) between
-            // TX_ANT and PHY_CFG.  If the stream is shared/byte-oriented,
-            // the PHY_CFG handler's 12-byte read moves from 0x922 to our
-            // payload word0 0x330018, which satisfies the mask check.
-            constexpr bool shift_stream_with_echo = false;
-
-            if constexpr (shift_stream_with_echo) {
-                for (u32 index = 0; index < 2; ++index) {
-                    const bool echoed = send_mvm_command(
-                        hcmd_echo, 0x0, span<const u8>());
-
-                    logs::info("stream shift echo %u=%d",
-                               static_cast<unsigned>(index), echoed ? 1 : 0);
-                    astia::log::flush();
-                }
-            }
-
-            if (calibration.phy_cfg != 0)
-                build_phy_config_from_calibration(calibration, mvm_command);
-            else
-                build_phy_cfg_cmd(0x330018, 0x088e10db, 0x0b02909b, mvm_command);
-
-            logs::info("init phy cfg=%x flow=%x event=%x stash=%d",
-                       static_cast<unsigned>(calibration.phy_cfg),
-                       static_cast<unsigned>(calibration.calib_flow),
-                       static_cast<unsigned>(calibration.calib_event),
-                       calibration.phy_cfg != 0 ? 1 : 0);
-
-            const bool phy = send_mvm_command(
-                hcmd_phy_cfg, 0x0, span<const u8>(mvm_command, phy_cfg_cmd_bytes));
-
-            dump_error_table("after-phy", init_alive.error_event_table);
-
-            logs::info("init calib ant=%d phy=%d", ant ? 1 : 0, phy ? 1 : 0);
-            astia::log::flush();
-        }
-
-        // Collect the calibration results (CALIB_RES_NOTIF_PHY_DB) until the
-        // image reports INIT_COMPLETE.
-        {
-            const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
-                                   _rx_scratch.pages() * astia::mm::heap::page_bytes);
-            rx_packet      notification;
-
-            bool init_complete = false;
-
-            for (u32 waited = 0; waited < 8000000 && !init_complete; waited += 2000) {
-                while (_rx.next_frame(scratch, notification)) {
-                    log_notification(notification);
-
-                    // Keep an owned copy of the PHY DB sections: the
-                    // runtime boot after the hand-off needs them.
-                    (void) calibration_store.on_notification(
-                        notification.cmd, notification.group,
-                        span<const u8>(notification.payload,
-                                       notification.payload_length));
-
-                    if (notification.cmd == 0x4 && notification.group == 0)
-                        init_complete = true;
-                }
-
-                _link.delay(2000);
-            }
-
-            logs::info("init wait complete=%d", init_complete ? 1 : 0);
-            astia::log::flush();
-        }
-        }
-
-        // The init ALIVE carries the uCode's error event table address; if
-        // calibration stalled, its entries say why from the uCode's side.
-        dump_error_table("stall", init_alive.error_event_table);
-
-        // FH TX space (iwl-prph.h: used by the notification sender): near
-        // zero after the stall would mean the uCode's notifications cannot
-        // be delivered.
-        if (_link.grab_nic_access()) {
-            u32       calib_marker = 0;
-            const bool af0_ok      = _link.read_mem(0x812af0, &calib_marker, 1);
-            u32       phydb_cfg    = 0;
-            const bool cfg_ok      = _link.read_mem(0x80e554, &phydb_cfg, 1);
-
-            {
-                u32        log_words[64]{};
-                const bool log_ok = init_alive.log_event_table != 0;
-
-                for (u32 scan = 0; log_ok && scan < 0x1000; scan += 0x100) {
-                    if (!_link.read_mem(init_alive.log_event_table + scan,
-                                        log_words, 64))
-                        break;
-
-                    for (usz index = 0; index < 64; ++index) {
-                        if (log_words[index] != 0)
-                            logs::info("log%x=%x",
-                                       static_cast<unsigned>(scan + index * 4),
-                                       static_cast<unsigned>(log_words[index]));
+                            logs::info("stream shift echo %u=%d",
+                                       static_cast<unsigned>(index), echoed ? 1 : 0);
+                            astia::log::flush();
+                        }
                     }
+
+                    if (calibration.phy_cfg != 0)
+                        build_phy_config_from_calibration(calibration, mvm_command);
+                    else
+                        build_phy_cfg_cmd(0x330018, 0x088e10db, 0x0b02909b, mvm_command);
+
+                    logs::info("init phy cfg=%x flow=%x event=%x stash=%d",
+                               static_cast<unsigned>(calibration.phy_cfg),
+                               static_cast<unsigned>(calibration.calib_flow),
+                               static_cast<unsigned>(calibration.calib_event),
+                               calibration.phy_cfg != 0 ? 1 : 0);
+
+                    const bool phy =
+                        send_mvm_command(hcmd_phy_cfg, 0x0,
+                                         span<const u8>(mvm_command, phy_cfg_cmd_bytes));
+
+                    dump_error_table("after-phy", init_alive.error_event_table);
+
+                    logs::info("init calib ant=%d phy=%d", ant ? 1 : 0, phy ? 1 : 0);
+                    astia::log::flush();
+                }
+
+                // Collect the calibration results (CALIB_RES_NOTIF_PHY_DB) until the
+                // image reports INIT_COMPLETE.
+                {
+                    const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                                           _rx_scratch.pages() *
+                                               astia::mm::heap::page_bytes);
+                    rx_packet      notification;
+
+                    bool init_complete = false;
+
+                    for (u32 waited = 0; waited < 8000000 && !init_complete;
+                         waited += 2000) {
+                        while (_rx.next_frame(scratch, notification)) {
+                            log_notification(notification);
+
+                            // Keep an owned copy of the PHY DB sections: the
+                            // runtime boot after the hand-off needs them.
+                            (void) calibration_store.on_notification(
+                                notification.cmd, notification.group,
+                                span<const u8>(notification.payload,
+                                               notification.payload_length));
+
+                            if (notification.cmd == 0x4 && notification.group == 0)
+                                init_complete = true;
+                        }
+
+                        _link.delay(2000);
+                    }
+
+                    logs::info("init wait complete=%d", init_complete ? 1 : 0);
+                    astia::log::flush();
                 }
             }
-            logs::info("pdwin %x %x %x %x",
-                       static_cast<unsigned>(_link.read_prph(0xa35600)),
-                       static_cast<unsigned>(_link.read_prph(0xa35604)),
-                       static_cast<unsigned>(_link.read_prph(0xa35608)),
-                       static_cast<unsigned>(_link.read_prph(0xa3560c)));
-            {
-                u32 ipc_words[16]{};
 
-                if (_link.read_mem(0xd60080, ipc_words, 16)) {
-                    for (usz b = 0; b < 16; b += 8)
-                        logs::info("ipc%x=%x %x %x %x %x %x %x %x",
-                                   static_cast<unsigned>(0xd60080 + b * 4),
-                                   static_cast<unsigned>(ipc_words[b]),
-                                   static_cast<unsigned>(ipc_words[b + 1]),
-                                   static_cast<unsigned>(ipc_words[b + 2]),
-                                   static_cast<unsigned>(ipc_words[b + 3]),
-                                   static_cast<unsigned>(ipc_words[b + 4]),
-                                   static_cast<unsigned>(ipc_words[b + 5]),
-                                   static_cast<unsigned>(ipc_words[b + 6]),
-                                   static_cast<unsigned>(ipc_words[b + 7]));
-                }
-                else {
-                    logs::info("ipc read failed");
-                }
-            }
-            logs::info("stall mon ctl=%x base=%x end=%x wr=%x cyc=%x",
-                       static_cast<unsigned>(_link.read_prph(0xa03c00)),
-                       static_cast<unsigned>(_link.read_prph(0xa03c1c)),
-                       static_cast<unsigned>(_link.read_prph(0xa03c20)),
-                       static_cast<unsigned>(_link.read_prph(0xa03c24)),
-                       static_cast<unsigned>(_link.read_prph(0xa03c28)));
-            logs::info("stall space tx=%x rxsize=%x",
-                       static_cast<unsigned>(_link.read_prph(0xa00c34)),
-                       static_cast<unsigned>(_link.read_prph(0xa00c88)));
-            u32 d680_marker = 0;
-            u32 d6f0_marker = 0;
-            const bool d680_ok = _link.read_mem(0x812dc0, &d680_marker, 1);
-            const bool d6f0_ok = _link.read_mem(0x812ad8, &d6f0_marker, 1);
+            // The init ALIVE carries the uCode's error event table address; if
+            // calibration stalled, its entries say why from the uCode's side.
+            dump_error_table("stall", init_alive.error_event_table);
 
-            logs::info("stall d680=%x ok=%d d6f0=%x ok=%d",
-                       static_cast<unsigned>(d680_marker), d680_ok ? 1 : 0,
-                       static_cast<unsigned>(d6f0_marker), d6f0_ok ? 1 : 0);
-            logs::info("stall calib af0=%x ok=%d e554=%x ok=%d a74004=%x",
-                       static_cast<unsigned>(calib_marker), af0_ok ? 1 : 0,
-                       static_cast<unsigned>(phydb_cfg), cfg_ok ? 1 : 0,
-                       static_cast<unsigned>(_link.read_prph(0xa74004)));
-            _link.release_nic_access();
-            astia::log::flush();
-        }
-
-        // Variant: dump the exception context block saved by FUN_26064
-        // (r3-r25, gp, sp, blink, ilink1/2, r32-35, r42-45, mlo/mmid/mhi,
-        // lp_count, STATUS32).  FUN_e538 stores the original r1 in r15
-        // before the save, so the value checked by `and.f 0,r1,0xf00000`
-        // is recorded here even though r1 itself is not saved.
-        constexpr bool dump_exc_context = false;
-
-        if constexpr (dump_exc_context) {
+            // FH TX space (iwl-prph.h: used by the notification sender): near
+            // zero after the stall would mean the uCode's notifications cannot
+            // be delivered.
             if (_link.grab_nic_access()) {
-                astia::u32 words[128]{};
+                u32        calib_marker = 0;
+                const bool af0_ok       = _link.read_mem(0x812af0, &calib_marker, 1);
+                u32        phydb_cfg    = 0;
+                const bool cfg_ok       = _link.read_mem(0x80e554, &phydb_cfg, 1);
 
-                for (astia::u32 scan = 0x816000; scan < 0x818000; scan += 0x200) {
-                    if (!_link.read_mem(scan, words, 128))
-                        continue;
+                {
+                    u32        log_words[64]{};
+                    const bool log_ok = init_alive.log_event_table != 0;
 
-                    for (astia::usz index = 0; index < 128; ++index) {
-                        if (words[index] != 0x922)
-                            continue;
+                    for (u32 scan = 0; log_ok && scan < 0x1000; scan += 0x100) {
+                        if (!_link.read_mem(init_alive.log_event_table + scan, log_words,
+                                            64))
+                            break;
 
-                        logs::info("stk%x: %x %x %x %x %x %x %x %x",
-                                   static_cast<unsigned>(scan + index * 4),
-                                   static_cast<unsigned>(index >= 4 ? words[index - 4] : 0),
-                                   static_cast<unsigned>(index >= 3 ? words[index - 3] : 0),
-                                   static_cast<unsigned>(index >= 2 ? words[index - 2] : 0),
-                                   static_cast<unsigned>(index >= 1 ? words[index - 1] : 0),
-                                   static_cast<unsigned>(words[index]),
-                                   static_cast<unsigned>(index < 124 ? words[index + 1] : 0),
-                                   static_cast<unsigned>(index < 123 ? words[index + 2] : 0),
-                                   static_cast<unsigned>(index < 122 ? words[index + 3] : 0));
+                        for (usz index = 0; index < 64; ++index) {
+                            if (log_words[index] != 0)
+                                logs::info("log%x=%x",
+                                           static_cast<unsigned>(scan + index * 4),
+                                           static_cast<unsigned>(log_words[index]));
+                        }
                     }
                 }
+                logs::info("pdwin %x %x %x %x",
+                           static_cast<unsigned>(_link.read_prph(0xa35600)),
+                           static_cast<unsigned>(_link.read_prph(0xa35604)),
+                           static_cast<unsigned>(_link.read_prph(0xa35608)),
+                           static_cast<unsigned>(_link.read_prph(0xa3560c)));
+                {
+                    u32 ipc_words[16]{};
 
-                if (_link.read_mem(0x80e540, words, 16)) {
-                    for (astia::usz base = 0; base < 16; base += 8) {
-                        logs::info("nvmglob%x=%x %x %x %x %x %x %x %x",
-                                   static_cast<unsigned>(0x80e540 + base * 4),
-                                   static_cast<unsigned>(words[base]),
-                                   static_cast<unsigned>(words[base + 1]),
-                                   static_cast<unsigned>(words[base + 2]),
-                                   static_cast<unsigned>(words[base + 3]),
-                                   static_cast<unsigned>(words[base + 4]),
-                                   static_cast<unsigned>(words[base + 5]),
-                                   static_cast<unsigned>(words[base + 6]),
-                                   static_cast<unsigned>(words[base + 7]));
+                    if (_link.read_mem(0xd60080, ipc_words, 16)) {
+                        for (usz b = 0; b < 16; b += 8)
+                            logs::info("ipc%x=%x %x %x %x %x %x %x %x",
+                                       static_cast<unsigned>(0xd60080 + b * 4),
+                                       static_cast<unsigned>(ipc_words[b]),
+                                       static_cast<unsigned>(ipc_words[b + 1]),
+                                       static_cast<unsigned>(ipc_words[b + 2]),
+                                       static_cast<unsigned>(ipc_words[b + 3]),
+                                       static_cast<unsigned>(ipc_words[b + 4]),
+                                       static_cast<unsigned>(ipc_words[b + 5]),
+                                       static_cast<unsigned>(ipc_words[b + 6]),
+                                       static_cast<unsigned>(ipc_words[b + 7]));
+                    }
+                    else {
+                        logs::info("ipc read failed");
                     }
                 }
+                logs::info("stall mon ctl=%x base=%x end=%x wr=%x cyc=%x",
+                           static_cast<unsigned>(_link.read_prph(0xa03c00)),
+                           static_cast<unsigned>(_link.read_prph(0xa03c1c)),
+                           static_cast<unsigned>(_link.read_prph(0xa03c20)),
+                           static_cast<unsigned>(_link.read_prph(0xa03c24)),
+                           static_cast<unsigned>(_link.read_prph(0xa03c28)));
+                logs::info("stall space tx=%x rxsize=%x",
+                           static_cast<unsigned>(_link.read_prph(0xa00c34)),
+                           static_cast<unsigned>(_link.read_prph(0xa00c88)));
+                u32        d680_marker = 0;
+                u32        d6f0_marker = 0;
+                const bool d680_ok     = _link.read_mem(0x812dc0, &d680_marker, 1);
+                const bool d6f0_ok     = _link.read_mem(0x812ad8, &d6f0_marker, 1);
 
-                if (_link.read_mem(0x800d40, words, 64)) {
-                    for (astia::usz base = 0; base < 64; base += 8) {
-                        logs::info("ctx%x=%x %x %x %x %x %x %x %x",
-                                   static_cast<unsigned>(0x800d40 + base * 4),
-                                   static_cast<unsigned>(words[base]),
-                                   static_cast<unsigned>(words[base + 1]),
-                                   static_cast<unsigned>(words[base + 2]),
-                                   static_cast<unsigned>(words[base + 3]),
-                                   static_cast<unsigned>(words[base + 4]),
-                                   static_cast<unsigned>(words[base + 5]),
-                                   static_cast<unsigned>(words[base + 6]),
-                                   static_cast<unsigned>(words[base + 7]));
-                    }
-                }
-
+                logs::info("stall d680=%x ok=%d d6f0=%x ok=%d",
+                           static_cast<unsigned>(d680_marker), d680_ok ? 1 : 0,
+                           static_cast<unsigned>(d6f0_marker), d6f0_ok ? 1 : 0);
+                logs::info("stall calib af0=%x ok=%d e554=%x ok=%d a74004=%x",
+                           static_cast<unsigned>(calib_marker), af0_ok ? 1 : 0,
+                           static_cast<unsigned>(phydb_cfg), cfg_ok ? 1 : 0,
+                           static_cast<unsigned>(_link.read_prph(0xa74004)));
                 _link.release_nic_access();
                 astia::log::flush();
             }
-        }
 
-        log_scd_state("init calib");
+            // Variant: dump the exception context block saved by FUN_26064
+            // (r3-r25, gp, sp, blink, ilink1/2, r32-35, r42-45, mlo/mmid/mhi,
+            // lp_count, STATUS32).  FUN_e538 stores the original r1 in r15
+            // before the save, so the value checked by `and.f 0,r1,0xf00000`
+            // is recorded here even though r1 itself is not saved.
+            constexpr bool dump_exc_context = false;
+
+            if constexpr (dump_exc_context) {
+                if (_link.grab_nic_access()) {
+                    astia::u32 words[128]{};
+
+                    for (astia::u32 scan = 0x816000; scan < 0x818000; scan += 0x200) {
+                        if (!_link.read_mem(scan, words, 128))
+                            continue;
+
+                        for (astia::usz index = 0; index < 128; ++index) {
+                            if (words[index] != 0x922)
+                                continue;
+
+                            logs::info(
+                                "stk%x: %x %x %x %x %x %x %x %x",
+                                static_cast<unsigned>(scan + index * 4),
+                                static_cast<unsigned>(index >= 4 ? words[index - 4] : 0),
+                                static_cast<unsigned>(index >= 3 ? words[index - 3] : 0),
+                                static_cast<unsigned>(index >= 2 ? words[index - 2] : 0),
+                                static_cast<unsigned>(index >= 1 ? words[index - 1] : 0),
+                                static_cast<unsigned>(words[index]),
+                                static_cast<unsigned>(index < 124 ? words[index + 1] : 0),
+                                static_cast<unsigned>(index < 123 ? words[index + 2] : 0),
+                                static_cast<unsigned>(index < 122 ? words[index + 3]
+                                                                  : 0));
+                        }
+                    }
+
+                    if (_link.read_mem(0x80e540, words, 16)) {
+                        for (astia::usz base = 0; base < 16; base += 8) {
+                            logs::info("nvmglob%x=%x %x %x %x %x %x %x %x",
+                                       static_cast<unsigned>(0x80e540 + base * 4),
+                                       static_cast<unsigned>(words[base]),
+                                       static_cast<unsigned>(words[base + 1]),
+                                       static_cast<unsigned>(words[base + 2]),
+                                       static_cast<unsigned>(words[base + 3]),
+                                       static_cast<unsigned>(words[base + 4]),
+                                       static_cast<unsigned>(words[base + 5]),
+                                       static_cast<unsigned>(words[base + 6]),
+                                       static_cast<unsigned>(words[base + 7]));
+                        }
+                    }
+
+                    if (_link.read_mem(0x800d40, words, 64)) {
+                        for (astia::usz base = 0; base < 64; base += 8) {
+                            logs::info("ctx%x=%x %x %x %x %x %x %x %x",
+                                       static_cast<unsigned>(0x800d40 + base * 4),
+                                       static_cast<unsigned>(words[base]),
+                                       static_cast<unsigned>(words[base + 1]),
+                                       static_cast<unsigned>(words[base + 2]),
+                                       static_cast<unsigned>(words[base + 3]),
+                                       static_cast<unsigned>(words[base + 4]),
+                                       static_cast<unsigned>(words[base + 5]),
+                                       static_cast<unsigned>(words[base + 6]),
+                                       static_cast<unsigned>(words[base + 7]));
+                        }
+                    }
+
+                    _link.release_nic_access();
+                    astia::log::flush();
+                }
+            }
+
+            log_scd_state("init calib");
         }
 
         // Stage two: iwl_mvm_load_rt_fw stops the device and restarts the
@@ -2551,47 +2541,47 @@ namespace astia::intel8265 {
         constexpr bool run_handoff_stop = false;
 
         if constexpr (run_handoff_stop) {
-        _link.write(csr_int_mask, 0);
-        _link.write(csr_int, 0xffffffff);
+            _link.write(csr_int_mask, 0);
+            _link.write(csr_int, 0xffffffff);
 
-        if (_link.grab_nic_access()) {
-            _link.write_prph(scd_txfact, 0);
-            // iwl_scd_deactivate_fifos before stopping TX DMA, as
-            // iwl_pcie_tx_stop does.
-            _link.write_prph(scd_en_ctrl, 0);
-            _link.release_nic_access();
-        }
+            if (_link.grab_nic_access()) {
+                _link.write_prph(scd_txfact, 0);
+                // iwl_scd_deactivate_fifos before stopping TX DMA, as
+                // iwl_pcie_tx_stop does.
+                _link.write_prph(scd_en_ctrl, 0);
+                _link.release_nic_access();
+            }
 
-        const bool dma_idle = _link.stop_fh_dma();
+            const bool dma_idle = _link.stop_fh_dma();
 
-        _link.clear_bits(csr_gp_cntrl, gp_cntrl_mac_access_req);
+            _link.clear_bits(csr_gp_cntrl, gp_cntrl_mac_access_req);
 
-        // iwl_pcie_apm_stop's ME handshake: tell the management engine we
-        // are leaving before stopping the master.
-        _link.set_bits(csr_dbg_link_pwr_mgmt, link_pwr_mgmt_disabled);
-        _link.set_bits(csr_hw_if_config,
-                       hw_if_config_wake_me | hw_if_config_enable_pme);
-        _link.delay(1000);
-        _link.clear_bits(csr_dbg_link_pwr_mgmt, link_pwr_mgmt_disabled);
-        _link.delay(5000);
+            // iwl_pcie_apm_stop's ME handshake: tell the management engine we
+            // are leaving before stopping the master.
+            _link.set_bits(csr_dbg_link_pwr_mgmt, link_pwr_mgmt_disabled);
+            _link.set_bits(csr_hw_if_config,
+                           hw_if_config_wake_me | hw_if_config_enable_pme);
+            _link.delay(1000);
+            _link.clear_bits(csr_dbg_link_pwr_mgmt, link_pwr_mgmt_disabled);
+            _link.delay(5000);
 
-        const bool master = _link.apm_stop_master();
+            const bool master = _link.apm_stop_master();
 
-        _link.sw_reset();
-        _link.clear_bits(csr_gp_cntrl, gp_cntrl_init_done);
-        _link.sw_reset();
+            _link.sw_reset();
+            _link.clear_bits(csr_gp_cntrl, gp_cntrl_init_done);
+            _link.sw_reset();
 
-        logs::info("handoff stop dma=%d master=%d gp=%x rst=%x", dma_idle ? 1 : 0,
-                   master ? 1 : 0, static_cast<unsigned>(_link.read(csr_gp_cntrl)),
-                   static_cast<unsigned>(_link.read(csr_reset)));
-        astia::log::flush();
+            logs::info("handoff stop dma=%d master=%d gp=%x rst=%x", dma_idle ? 1 : 0,
+                       master ? 1 : 0, static_cast<unsigned>(_link.read(csr_gp_cntrl)),
+                       static_cast<unsigned>(_link.read(csr_reset)));
+            astia::log::flush();
 
-        if (!pm_reset()) {
-            logs::error("handoff power reset failed");
-            detach();
+            if (!pm_reset()) {
+                logs::error("handoff power reset failed");
+                detach();
 
-            co_return -EIO;
-        }
+                co_return -EIO;
+            }
         }
 
         // iwl_trans_start_hw, then iwl_trans_start_fw (which runs
@@ -2602,66 +2592,67 @@ namespace astia::intel8265 {
         constexpr bool run_handoff_start = run_init_stage;
 
         if constexpr (run_handoff_start) {
-        if (!_link.prepare_card_hw()) {
-            logs::error("handoff card ownership failed");
-            detach();
+            if (!_link.prepare_card_hw()) {
+                logs::error("handoff card ownership failed");
+                detach();
 
-            co_return -EIO;
-        }
+                co_return -EIO;
+            }
 
-        _link.sw_reset();
+            _link.sw_reset();
 
-        const bool hw_apm = _link.apm_init();
+            const bool hw_apm = _link.apm_init();
 
-        const bool fw_ready = hw_apm && _link.prepare_card_hw();
+            const bool fw_ready = hw_apm && _link.prepare_card_hw();
 
-        _link.write(csr_int, 0xffffffff);
-        _link.write(csr_int_mask, 0);
-        _link.write(csr_ucode_drv_gp1_clr, ucode_sw_bit_rfkill);
+            _link.write(csr_int, 0xffffffff);
+            _link.write(csr_int_mask, 0);
+            _link.write(csr_ucode_drv_gp1_clr, ucode_sw_bit_rfkill);
 
-        // iwlwifi calls apm_init once (in start_hw); a second activation of
-        // the NIC is not part of either Linux's or BSD's sequence.
-        const bool fw_apm = fw_ready;
+            // iwlwifi calls apm_init once (in start_hw); a second activation of
+            // the NIC is not part of either Linux's or BSD's sequence.
+            const bool fw_apm = fw_ready;
 
-        logs::info("handoff start hw_apm=%d fw_ready=%d fw_apm=%d gp=%x", hw_apm ? 1 : 0,
-                   fw_ready ? 1 : 0, fw_apm ? 1 : 0,
-                   static_cast<unsigned>(_link.read(csr_gp_cntrl)));
-        astia::log::flush();
+            logs::info("handoff start hw_apm=%d fw_ready=%d fw_apm=%d gp=%x",
+                       hw_apm ? 1 : 0, fw_ready ? 1 : 0, fw_apm ? 1 : 0,
+                       static_cast<unsigned>(_link.read(csr_gp_cntrl)));
+            astia::log::flush();
 
-        if (!fw_apm || !_rx.init()) {
-            logs::error("handoff hardware start failed");
-            detach();
+            if (!fw_apm || !_rx.init()) {
+                logs::error("handoff hardware start failed");
+                detach();
 
-            co_return -EIO;
-        }
+                co_return -EIO;
+            }
 
-        // iwl_pcie_tx_init re-programs the keep-warm buffer address on every
-        // start; the FH reset clears it, and the runtime image expects it.
-        _link.write(fh_kw_mem_addr, static_cast<astia::u32>(_keep_warm.physical() >> 4));
+            // iwl_pcie_tx_init re-programs the keep-warm buffer address on every
+            // start; the FH reset clears it, and the runtime image expects it.
+            _link.write(fh_kw_mem_addr,
+                        static_cast<astia::u32>(_keep_warm.physical() >> 4));
 
-        if (!_tx.init()) {
-            logs::error("handoff hardware start failed");
-            detach();
+            if (!_tx.init()) {
+                logs::error("handoff hardware start failed");
+                detach();
 
-            co_return -EIO;
-        }
+                co_return -EIO;
+            }
 
-        if (!_tx.init_aux()) {
-            logs::error("aux tx queue early start failed");
-            detach();
+            if (!_tx.init_aux()) {
+                logs::error("aux tx queue early start failed");
+                detach();
 
-            co_return -EIO;
-        }
+                co_return -EIO;
+            }
 
-        // The stop's D3hot cycle resets the SCD block; re-apply the
-        // scheduler configuration exactly like the cold startup does after
-        // keep-warm.  Missing this left the runtime unable to fetch.
-        if (_link.grab_nic_access()) {
-            _link.write_prph(scd_gp_ctrl, _link.read_prph(scd_gp_ctrl) |
-                                              scd_gp_ctrl_auto_active |
-                                              scd_gp_ctrl_enable_31q);
-            _link.release_nic_access();
-        }
+            // The stop's D3hot cycle resets the SCD block; re-apply the
+            // scheduler configuration exactly like the cold startup does after
+            // keep-warm.  Missing this left the runtime unable to fetch.
+            if (_link.grab_nic_access()) {
+                _link.write_prph(scd_gp_ctrl, _link.read_prph(scd_gp_ctrl) |
+                                                  scd_gp_ctrl_auto_active |
+                                                  scd_gp_ctrl_enable_31q);
+                _link.release_nic_access();
+            }
         }
 
         _link.enable_fw_load();
@@ -2760,36 +2751,33 @@ namespace astia::intel8265 {
 
         if constexpr (echo_budget_probe) {
             for (u32 index = 0; index < 6; ++index) {
-                const bool replied = send_mvm_command(
-                    hcmd_echo, 0x0, span<const u8>());
+                const bool replied = send_mvm_command(hcmd_echo, 0x0, span<const u8>());
 
-                logs::info("echo probe %u replied=%d",
-                           static_cast<unsigned>(index), replied ? 1 : 0);
+                logs::info("echo probe %u replied=%d", static_cast<unsigned>(index),
+                           replied ? 1 : 0);
                 astia::log::flush();
             }
 
             // Then one PHY_DB command, then more ECHOs: if the ECHOs still
             // reply the queue is alive and only the PHY_DB handler is done.
             {
-                u8 phy_db_cmd[phy_db_header_bytes + 2064];
-                usz phy_db_length = 0;
-                const gt_phy_db::section& section = gt_phy_db::sections[0];
+                u8                        phy_db_cmd[phy_db_header_bytes + 2064];
+                usz                       phy_db_length = 0;
+                const gt_phy_db::section& section       = gt_phy_db::sections[0];
 
                 if (build_phy_db_cmd(section.type,
                                      span<const u8>(section.data, section.size),
-                                     phy_db_cmd, sizeof phy_db_cmd,
-                                     phy_db_length)) {
+                                     phy_db_cmd, sizeof phy_db_cmd, phy_db_length)) {
                     const bool sent = send_mvm_command(
-                        hcmd_phy_db, 0x1,
-                        span<const u8>(phy_db_cmd, phy_db_length));
+                        hcmd_phy_db, 0x1, span<const u8>(phy_db_cmd, phy_db_length));
 
                     logs::info("probe phy_db sent=%d", sent ? 1 : 0);
                     astia::log::flush();
                 }
 
                 for (u32 index = 0; index < 2; ++index) {
-                    const bool replied = send_mvm_command(
-                        hcmd_echo, 0x0, span<const u8>());
+                    const bool replied =
+                        send_mvm_command(hcmd_echo, 0x0, span<const u8>());
 
                     logs::info("post phy_db echo %u replied=%d",
                                static_cast<unsigned>(index), replied ? 1 : 0);
@@ -2839,16 +2827,12 @@ namespace astia::intel8265 {
                     if (!_link.read_mem(address, words, 8))
                         break;
 
-                    logs::info("sram %x %x %x %x %x %x %x %x %x",
-                               static_cast<unsigned>(address),
-                               static_cast<unsigned>(words[0]),
-                               static_cast<unsigned>(words[1]),
-                               static_cast<unsigned>(words[2]),
-                               static_cast<unsigned>(words[3]),
-                               static_cast<unsigned>(words[4]),
-                               static_cast<unsigned>(words[5]),
-                               static_cast<unsigned>(words[6]),
-                               static_cast<unsigned>(words[7]));
+                    logs::info(
+                        "sram %x %x %x %x %x %x %x %x %x", static_cast<unsigned>(address),
+                        static_cast<unsigned>(words[0]), static_cast<unsigned>(words[1]),
+                        static_cast<unsigned>(words[2]), static_cast<unsigned>(words[3]),
+                        static_cast<unsigned>(words[4]), static_cast<unsigned>(words[5]),
+                        static_cast<unsigned>(words[6]), static_cast<unsigned>(words[7]));
                 }
 
                 _link.release_nic_access();
@@ -2867,8 +2851,6 @@ namespace astia::intel8265 {
 
             dump_error_table("post-paging", runtime_alive.error_event_table);
         }
-
-
 
         // Boot-phase command order captured from iwlwifi: TX_ANT,
         // PHY_CONFIGURATION, MCC.  SHARED_MEM_CFG belongs to the later
@@ -2905,8 +2887,7 @@ namespace astia::intel8265 {
                 for (const gt_phy_db::section& section : gt_phy_db::sections) {
                     usz phy_db_length = 0;
 
-                    if (section.type == 5 && txp_space_only >= 0 &&
-                        section.size >= 4) {
+                    if (section.type == 5 && txp_space_only >= 0 && section.size >= 4) {
                         const u32 space = static_cast<u32>(section.data[0]) |
                                           static_cast<u32>(section.data[1]) << 8 |
                                           static_cast<u32>(section.data[2]) << 16 |
@@ -2918,8 +2899,7 @@ namespace astia::intel8265 {
 
                     if (!build_phy_db_cmd(section.type,
                                           span<const u8>(section.data, section.size),
-                                          phy_db_cmd, sizeof phy_db_cmd,
-                                          phy_db_length))
+                                          phy_db_cmd, sizeof phy_db_cmd, phy_db_length))
                         continue;
 
                     const bool replayed = send_mvm_command(
@@ -2927,8 +2907,7 @@ namespace astia::intel8265 {
 
                     logs::info("gt phy db type=%u size=%u sent=%d",
                                static_cast<unsigned>(section.type),
-                               static_cast<unsigned>(section.size),
-                               replayed ? 1 : 0);
+                               static_cast<unsigned>(section.size), replayed ? 1 : 0);
                     astia::log::flush();
                 }
             }
@@ -2960,7 +2939,7 @@ namespace astia::intel8265 {
                             if (replayed[index] || collected.sections[index].type != type)
                                 continue;
 
-                            const span<const u8> data = collected.sections[index].data;
+                            const span<const u8> data  = collected.sections[index].data;
                             u32                  first = 0;
 
                             if (channel_group && data.size() >= 4)
@@ -3108,7 +3087,6 @@ namespace astia::intel8265 {
 
         log_scd_state("after mvm");
 
-
         // The engine can drive the captured interface sequence once the
         // hardware path is unblocked; it is dormant until then.
         constexpr bool replay_with_engine = true;
@@ -3251,7 +3229,7 @@ namespace astia::intel8265 {
             // width, ctrl_pos}, tail {txchain_info, rxchain_info,
             // acquisition_data, dsp_cfg_flags}.  The runtime's action
             // values are 1 = ADD, 2 = MODIFY, 3 = REMOVE.
-            payload[4] = 1; // FW_CTXT_ACTION_ADD
+            payload[4]    = 1; // FW_CTXT_ACTION_ADD
             payload[0x10] = 1; // PHY_BAND_24
             payload[0x11] = static_cast<u8>(channel);
             payload[0x12] = 0; // IWL_PHY_CHANNEL_MODE20
@@ -3264,8 +3242,8 @@ namespace astia::intel8265 {
             payload[0x18] = static_cast<u8>(rxchain);
             payload[0x19] = static_cast<u8>(rxchain >> 8);
 
-            const bool sent = send_mvm_command(0x08, 0x0,
-                                               span<const u8>(payload, sizeof payload));
+            const bool sent =
+                send_mvm_command(0x08, 0x0, span<const u8>(payload, sizeof payload));
 
             logs::info("phy context sent=%d", sent ? 1 : 0);
             astia::log::flush();
@@ -3278,28 +3256,21 @@ namespace astia::intel8265 {
                 u32 words[12]{};
 
                 (void) _link.read_mem(0x44dce0, words, 12);
-                logs::info("phy table %x %x %x %x %x %x %x %x",
-                           static_cast<unsigned>(words[0]),
-                           static_cast<unsigned>(words[1]),
-                           static_cast<unsigned>(words[2]),
-                           static_cast<unsigned>(words[3]),
-                           static_cast<unsigned>(words[4]),
-                           static_cast<unsigned>(words[5]),
-                           static_cast<unsigned>(words[6]),
-                           static_cast<unsigned>(words[7]));
+                logs::info(
+                    "phy table %x %x %x %x %x %x %x %x", static_cast<unsigned>(words[0]),
+                    static_cast<unsigned>(words[1]), static_cast<unsigned>(words[2]),
+                    static_cast<unsigned>(words[3]), static_cast<unsigned>(words[4]),
+                    static_cast<unsigned>(words[5]), static_cast<unsigned>(words[6]),
+                    static_cast<unsigned>(words[7]));
 
                 u32 ids[8]{};
 
                 (void) _link.read_mem(0x44dd18, ids, 8);
                 logs::info("phy ids %x %x %x %x %x %x %x %x",
-                           static_cast<unsigned>(ids[0]),
-                           static_cast<unsigned>(ids[1]),
-                           static_cast<unsigned>(ids[2]),
-                           static_cast<unsigned>(ids[3]),
-                           static_cast<unsigned>(ids[4]),
-                           static_cast<unsigned>(ids[5]),
-                           static_cast<unsigned>(ids[6]),
-                           static_cast<unsigned>(ids[7]));
+                           static_cast<unsigned>(ids[0]), static_cast<unsigned>(ids[1]),
+                           static_cast<unsigned>(ids[2]), static_cast<unsigned>(ids[3]),
+                           static_cast<unsigned>(ids[4]), static_cast<unsigned>(ids[5]),
+                           static_cast<unsigned>(ids[6]), static_cast<unsigned>(ids[7]));
                 _link.release_nic_access();
                 astia::log::flush();
             }
@@ -3324,8 +3295,8 @@ namespace astia::intel8265 {
                 for (usz index = 12; index < 20; ++index)
                     binding[index] = 0xff; // macs[1], macs[2] unused
 
-                const bool bound = send_mvm_command(
-                    0x2b, 0x0, span<const u8>(binding, sizeof binding));
+                const bool bound =
+                    send_mvm_command(0x2b, 0x0, span<const u8>(binding, sizeof binding));
 
                 logs::info("binding sent=%d", bound ? 1 : 0);
                 astia::log::flush();
@@ -3356,7 +3327,7 @@ namespace astia::intel8265 {
             const bool scanned = _radio.scan();
 
             astia::wifi::bss_info table[astia::wifi::bss_max];
-            const usz              count = _radio.scan_results(table, astia::wifi::bss_max);
+            const usz count = _radio.scan_results(table, astia::wifi::bss_max);
 
             logs::info("scan probe ok=%d count=%u", scanned ? 1 : 0,
                        static_cast<unsigned>(count));
@@ -3365,28 +3336,24 @@ namespace astia::intel8265 {
                 const astia::wifi::bss_info& bss = table[index];
                 char                         text[astia::wifi::ssid_max + 1]{};
 
-                for (usz byte = 0;
-                     byte < bss.ssid_length && byte < astia::wifi::ssid_max; ++byte)
+                for (usz byte = 0; byte < bss.ssid_length && byte < astia::wifi::ssid_max;
+                     ++byte)
                     text[byte] = static_cast<char>(bss.ssid[byte]);
 
                 logs::info(
                     "bss %u %x:%x:%x:%x:%x:%x ch=%u sig=%d sec=%u ssid=%s",
-                    static_cast<unsigned>(index),
-                    static_cast<unsigned>(bss.bssid[0]),
+                    static_cast<unsigned>(index), static_cast<unsigned>(bss.bssid[0]),
                     static_cast<unsigned>(bss.bssid[1]),
                     static_cast<unsigned>(bss.bssid[2]),
                     static_cast<unsigned>(bss.bssid[3]),
                     static_cast<unsigned>(bss.bssid[4]),
                     static_cast<unsigned>(bss.bssid[5]),
-                    static_cast<unsigned>(bss.channel),
-                    static_cast<int>(bss.signal),
-                    static_cast<unsigned>(bss.cipher),
-                    static_cast<const char*>(text));
+                    static_cast<unsigned>(bss.channel), static_cast<int>(bss.signal),
+                    static_cast<unsigned>(bss.cipher), static_cast<const char*>(text));
             }
 
             astia::log::flush();
         }
-
 
         if (_link.grab_nic_access()) {
             const astia::u32 mac0 = _link.read_prph(prph_wfmp_mac_addr_0);
@@ -3437,58 +3404,60 @@ namespace astia::intel8265 {
         constexpr bool dump_nvm_section_10 = false;
 
         if constexpr (dump_nvm_section_10) {
-        const astia::u16 sections[] = {10};
-        const astia::u8  mac[]      = {0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58};
+            const astia::u16 sections[] = {10};
+            const astia::u8  mac[]      = {0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58};
 
-        for (astia::u16 section : sections) {
-            const span<u8> section_data(static_cast<u8*>(_nvm_data.data()),
-                                        _nvm_data.pages() * astia::mm::heap::page_bytes);
-            astia::u32     total = 0;
+            for (astia::u16 section : sections) {
+                const span<u8> section_data(static_cast<u8*>(_nvm_data.data()),
+                                            _nvm_data.pages() *
+                                                astia::mm::heap::page_bytes);
+                astia::u32     total = 0;
 
-            if (!read_nvm_section(section, section_data, total)) {
-                logs::info("nvm %u read failed", static_cast<unsigned>(section));
-                astia::log::flush();
+                if (!read_nvm_section(section, section_data, total)) {
+                    logs::info("nvm %u read failed", static_cast<unsigned>(section));
+                    astia::log::flush();
 
-                continue;
-            }
-
-            logs::info(
-                "nvm %u total=%u head=%x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x",
-                static_cast<unsigned>(section), static_cast<unsigned>(total),
-                static_cast<unsigned>(section_data[0]),
-                static_cast<unsigned>(section_data[1]),
-                static_cast<unsigned>(section_data[2]),
-                static_cast<unsigned>(section_data[3]),
-                static_cast<unsigned>(section_data[4]),
-                static_cast<unsigned>(section_data[5]),
-                static_cast<unsigned>(section_data[6]),
-                static_cast<unsigned>(section_data[7]),
-                static_cast<unsigned>(section_data[8]),
-                static_cast<unsigned>(section_data[9]),
-                static_cast<unsigned>(section_data[10]),
-                static_cast<unsigned>(section_data[11]),
-                static_cast<unsigned>(section_data[12]),
-                static_cast<unsigned>(section_data[13]),
-                static_cast<unsigned>(section_data[14]),
-                static_cast<unsigned>(section_data[15]));
-
-            bool found = false;
-
-            for (astia::usz index = 0; index + sizeof mac <= total && !found; ++index) {
-                bool equal = true;
-
-                for (astia::usz byte = 0; byte < sizeof mac; ++byte) {
-                    if (section_data[index + byte] != mac[byte])
-                        equal = false;
+                    continue;
                 }
 
-                found = equal;
-            }
+                logs::info("nvm %u total=%u head=%x %x %x %x %x %x %x %x %x %x %x %x %x "
+                           "%x %x %x",
+                           static_cast<unsigned>(section), static_cast<unsigned>(total),
+                           static_cast<unsigned>(section_data[0]),
+                           static_cast<unsigned>(section_data[1]),
+                           static_cast<unsigned>(section_data[2]),
+                           static_cast<unsigned>(section_data[3]),
+                           static_cast<unsigned>(section_data[4]),
+                           static_cast<unsigned>(section_data[5]),
+                           static_cast<unsigned>(section_data[6]),
+                           static_cast<unsigned>(section_data[7]),
+                           static_cast<unsigned>(section_data[8]),
+                           static_cast<unsigned>(section_data[9]),
+                           static_cast<unsigned>(section_data[10]),
+                           static_cast<unsigned>(section_data[11]),
+                           static_cast<unsigned>(section_data[12]),
+                           static_cast<unsigned>(section_data[13]),
+                           static_cast<unsigned>(section_data[14]),
+                           static_cast<unsigned>(section_data[15]));
 
-            logs::info("nvm %u mac found=%d", static_cast<unsigned>(section),
-                       found ? 1 : 0);
-            astia::log::flush();
-        }
+                bool found = false;
+
+                for (astia::usz index = 0; index + sizeof mac <= total && !found;
+                     ++index) {
+                    bool equal = true;
+
+                    for (astia::usz byte = 0; byte < sizeof mac; ++byte) {
+                        if (section_data[index + byte] != mac[byte])
+                            equal = false;
+                    }
+
+                    found = equal;
+                }
+
+                logs::info("nvm %u mac found=%d", static_cast<unsigned>(section),
+                           found ? 1 : 0);
+                astia::log::flush();
+            }
         }
 
         for (astia::usz index = 0; index < 6; ++index) {
@@ -3642,8 +3611,7 @@ namespace astia::intel8265 {
                 {
                     const astia::u32 tssr = _link.read(fh_tssr_tx_status_reg);
 
-                    logs::info("echo fh tssr=%x ch7_idle=%d",
-                               static_cast<unsigned>(tssr),
+                    logs::info("echo fh tssr=%x ch7_idle=%d", static_cast<unsigned>(tssr),
                                (tssr & fh_tssr_tx_status_msk_chnl_idle(7)) ? 1 : 0);
                 }
 
@@ -3703,14 +3671,14 @@ namespace astia::intel8265 {
         _netdev.clear_link_flags(astia::net::link_up);
         _netdev.tx().set_kick(&driver::kick_tx, this);
 
-        if (!astia::net::devices().register_device(_netdev)) {
+        if (!network_devices().register_device(_netdev)) {
             logs::error("netdev registration failed");
             astia::log::flush();
         }
         else {
             _netdev_registered = true;
 
-            const auto bound = co_await astia::net::bus::bind(_netdev);
+            const auto bound    = co_await astia::net::bus::bind(_netdev);
             const bool bound_ok = bound.has_value && bound.value;
 
             logs::info("netdev wln0 registered bound=%d", bound_ok ? 1 : 0);
@@ -3733,7 +3701,7 @@ namespace astia::intel8265 {
 
         if (_netdev_registered) {
             (void) co_await astia::net::bus::unbind(_netdev);
-            astia::net::devices().unregister_device(_netdev);
+            network_devices().unregister_device(_netdev);
             _netdev_registered = false;
         }
 
@@ -3840,8 +3808,7 @@ namespace astia::intel8265 {
 
         u16 device_control = 0;
 
-        if (!astia::hw::pci_config_read16(_pci->bdf, pcie_offset + 0x08,
-                                          device_control))
+        if (!astia::hw::pci_config_read16(_pci->bdf, pcie_offset + 0x08, device_control))
             return false;
 
         // A DCCM signature tells whether the reset was really delivered:
@@ -3850,7 +3817,7 @@ namespace astia::intel8265 {
         (void) _link.prepare_card_hw();
         (void) _link.apm_init();
 
-        u32 before_sig[4]{};
+        u32  before_sig[4]{};
         bool before_ok = false;
 
         if (_link.grab_nic_access()) {
@@ -3869,7 +3836,7 @@ namespace astia::intel8265 {
         (void) _link.prepare_card_hw();
         (void) _link.apm_init();
 
-        u32 after_sig[4]{};
+        u32  after_sig[4]{};
         bool after_ok = false;
 
         if (_link.grab_nic_access()) {
@@ -3877,16 +3844,15 @@ namespace astia::intel8265 {
             _link.release_nic_access();
         }
 
-        logs::info("flr signature before=%x %x %x %x ok=%d", 
+        logs::info("flr signature before=%x %x %x %x ok=%d",
                    static_cast<unsigned>(before_sig[0]),
                    static_cast<unsigned>(before_sig[1]),
                    static_cast<unsigned>(before_sig[2]),
                    static_cast<unsigned>(before_sig[3]), before_ok ? 1 : 0);
-        logs::info("flr signature after=%x %x %x %x ok=%d",
-                   static_cast<unsigned>(after_sig[0]),
-                   static_cast<unsigned>(after_sig[1]),
-                   static_cast<unsigned>(after_sig[2]),
-                   static_cast<unsigned>(after_sig[3]), after_ok ? 1 : 0);
+        logs::info(
+            "flr signature after=%x %x %x %x ok=%d", static_cast<unsigned>(after_sig[0]),
+            static_cast<unsigned>(after_sig[1]), static_cast<unsigned>(after_sig[2]),
+            static_cast<unsigned>(after_sig[3]), after_ok ? 1 : 0);
         astia::log::flush();
 
         u16 after = 0;
@@ -3945,11 +3911,11 @@ namespace astia::intel8265 {
         const u8 pcie_offset = capability_offset(0x10);
         const u8 pm_offset   = capability_offset(0x01);
 
-        u16 device_control  = 0;
-        u16 device_control2 = 0;
-        u16 link_control    = 0;
-        u16 link_status     = 0;
-        u16 pmcsr           = 0;
+        u16 device_control      = 0;
+        u16 device_control2     = 0;
+        u16 link_control        = 0;
+        u16 link_status         = 0;
+        u16 pmcsr               = 0;
         u32 device_capabilities = 0;
 
         if (pcie_offset != 0) {
@@ -3968,15 +3934,13 @@ namespace astia::intel8265 {
         if (pm_offset != 0)
             (void) astia::hw::pci_config_read16(_pci->bdf, pm_offset + 0x04, pmcsr);
 
-        logs::info("%s pci link_ctl=%x link_sts=%x dev_ctl=%x dev_ctl2=%x pmcsr=%x "
-                   "dev_cap=%x flr=%d",
-                   tag,
-                   static_cast<unsigned>(link_control),
-                   static_cast<unsigned>(link_status),
-                   static_cast<unsigned>(device_control),
-                   static_cast<unsigned>(device_control2), static_cast<unsigned>(pmcsr),
-                   static_cast<unsigned>(device_capabilities),
-                   static_cast<unsigned>((device_capabilities >> 28) & 1));
+        logs::info(
+            "%s pci link_ctl=%x link_sts=%x dev_ctl=%x dev_ctl2=%x pmcsr=%x "
+            "dev_cap=%x flr=%d",
+            tag, static_cast<unsigned>(link_control), static_cast<unsigned>(link_status),
+            static_cast<unsigned>(device_control), static_cast<unsigned>(device_control2),
+            static_cast<unsigned>(pmcsr), static_cast<unsigned>(device_capabilities),
+            static_cast<unsigned>((device_capabilities >> 28) & 1));
         astia::log::flush();
     }
 
@@ -4063,8 +4027,7 @@ namespace astia::intel8265 {
                    static_cast<unsigned>(_link.read_prph(scd_queue_status_bits(0))),
                    static_cast<unsigned>(rd),
                    static_cast<unsigned>(_link.read_prph(scd_queue_wrptr(0))),
-                   static_cast<unsigned>(context[0]),
-                   static_cast<unsigned>(context[1]),
+                   static_cast<unsigned>(context[0]), static_cast<unsigned>(context[1]),
                    static_cast<unsigned>(_link.read(fh_mem_cbbc_queue(0))));
 
         _tx.dump_slot(rd & (tx_queue::slots - 1));
@@ -4193,8 +4156,7 @@ namespace astia::intel8265 {
         return true;
     }
 
-    bool driver::send_mvm_command(u8 cmd, u8 group, span<const u8> payload,
-                                  u32* status) {
+    bool driver::send_mvm_command(u8 cmd, u8 group, span<const u8> payload, u32* status) {
         if (!_tx.send(cmd, group, payload)) {
             return false;
         }
@@ -4215,7 +4177,7 @@ namespace astia::intel8265 {
                 for (usz index = 0; index < 24 && index < response.payload_length;
                      ++index)
                     data[index / 4] |= static_cast<u32>(response.payload[index])
-                                      << ((index % 4) * 8);
+                                       << ((index % 4) * 8);
 
                 if (response.cmd == 0xc1 && response.group == 0)
                     capture_eapol(response);
@@ -4226,12 +4188,9 @@ namespace astia::intel8265 {
                         static_cast<unsigned>(response.cmd),
                         static_cast<unsigned>(response.group),
                         static_cast<unsigned>(response.length),
-                        static_cast<unsigned>(data[0]),
-                        static_cast<unsigned>(data[1]),
-                        static_cast<unsigned>(data[2]),
-                        static_cast<unsigned>(data[3]),
-                        static_cast<unsigned>(data[4]),
-                        static_cast<unsigned>(data[5]));
+                        static_cast<unsigned>(data[0]), static_cast<unsigned>(data[1]),
+                        static_cast<unsigned>(data[2]), static_cast<unsigned>(data[3]),
+                        static_cast<unsigned>(data[4]), static_cast<unsigned>(data[5]));
 
                 if (response.cmd == cmd && response.group == group) {
                     if (cmd == hcmd_shared_mem && group == group_shared_mem &&
@@ -4273,12 +4232,11 @@ namespace astia::intel8265 {
         _tx.reclaim();
 
         return false;
-    
+
         return false;
     }
-    bool driver::nvm_command(span<const u8> request, span<u8> out,
-                             u16& response_offset, u16& returned,
-                             u16& section_size, u16& status) {
+    bool driver::nvm_command(span<const u8> request, span<u8> out, u16& response_offset,
+                             u16& returned, u16& section_size, u16& status) {
         if (!_tx.send(hcmd_nvm_access, 0, request))
             return false;
 
@@ -4359,12 +4317,11 @@ namespace astia::intel8265 {
         request[6] = static_cast<u8>(length);
         request[7] = static_cast<u8>(length >> 8);
 
-        return nvm_command(span<const u8>(request, sizeof request), out,
-                           response_offset, returned, section_size, status);
+        return nvm_command(span<const u8>(request, sizeof request), out, response_offset,
+                           returned, section_size, status);
     }
 
-    bool driver::write_nvm(u16 section, u16 offset, span<const u8> data,
-                           u16& status) {
+    bool driver::write_nvm(u16 section, u16 offset, span<const u8> data, u16& status) {
         // NVM_ACCESS write: op_code 1, target cache, then the 8-byte
         // request header followed by the payload in the same command.
         constexpr usz max_chunk = 240;
@@ -4416,14 +4373,12 @@ namespace astia::intel8265 {
                           returned, section_size, status))
                 break;
 
-            logs::info("nvm rsp sec%u off=%u req=%u rsp_off=%u ret=%u size=%u st=%x",
-                       static_cast<unsigned>(section),
-                       static_cast<unsigned>(position),
-                       static_cast<unsigned>(request),
-                       static_cast<unsigned>(response_offset),
-                       static_cast<unsigned>(returned),
-                       static_cast<unsigned>(section_size),
-                       static_cast<unsigned>(status));
+            logs::info(
+                "nvm rsp sec%u off=%u req=%u rsp_off=%u ret=%u size=%u st=%x",
+                static_cast<unsigned>(section), static_cast<unsigned>(position),
+                static_cast<unsigned>(request), static_cast<unsigned>(response_offset),
+                static_cast<unsigned>(returned), static_cast<unsigned>(section_size),
+                static_cast<unsigned>(status));
 
             if (status != 0 || returned == 0)
                 break;
@@ -4470,7 +4425,7 @@ namespace astia::intel8265 {
     bool init() {
         astia::hw::driver_handle handle{};
 
-        return astia::hw::drivers().register_driver(
+        return hardware_drivers().register_driver(
                    instance, handle, astia::hw::kernel_owner,
                    astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
                        astia::hw::driver_resource_msix |

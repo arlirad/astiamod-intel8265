@@ -30,9 +30,9 @@ namespace {
         static constexpr usz slot_max   = 8;
 
         inline static u8 storage[slot_bytes * slot_max]{};
-        u64 base    = 0x3'0000'0000ull;
-        usz regions = 0;
-        usz fail_at = 0;
+        u64              base    = 0x3'0000'0000ull;
+        usz              regions = 0;
+        usz              fail_at = 0;
 
         bool region(usz slot, usz bytes, span<u8>& host, u64& device) override {
             ++regions;

@@ -178,8 +178,7 @@ namespace astia::intel8265 {
             packet.payload        = out.data() + 8;
             packet.payload_length = length - sizeof(u32);
 
-            _read_offset +=
-                (frame_bytes + fh_frame_align - 1) & ~(fh_frame_align - 1);
+            _read_offset += (frame_bytes + fh_frame_align - 1) & ~(fh_frame_align - 1);
 
             if (_read_offset >= rx_buffer_bytes)
                 advance();

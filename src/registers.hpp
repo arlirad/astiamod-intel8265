@@ -40,10 +40,10 @@ namespace astia::intel8265 {
     inline constexpr u32 reset_stop_master     = 0x00000200;
 
     // CSR_HW_IF_CONFIG_REG bits.
-    inline constexpr u32 hw_if_config_hap_wake = 0x00080000;
-    inline constexpr u32 hw_if_config_pci_own  = 0x00400000;
+    inline constexpr u32 hw_if_config_hap_wake   = 0x00080000;
+    inline constexpr u32 hw_if_config_pci_own    = 0x00400000;
     inline constexpr u32 hw_if_config_enable_pme = 0x10000000;
-    inline constexpr u32 hw_if_config_wake_me  = 0x08000000;
+    inline constexpr u32 hw_if_config_wake_me    = 0x08000000;
 
     // SKU/radio fields of CSR_HW_IF_CONFIG_REG (iwl-csr.h positions 0..14).
     inline constexpr u32 hw_if_config_mac_dash = 0x00000003;
@@ -55,7 +55,7 @@ namespace astia::intel8265 {
     inline constexpr u32 hw_if_config_phy_step = 0x0000c000;
 
     // The 8265 firmware's PHY-SKU TLV: radio type/step/dash in bits 0..5.
-    inline constexpr u32 radio_cfg_phy_config  = 0x00330018;
+    inline constexpr u32 radio_cfg_phy_config = 0x00330018;
 
     // CSR_GIO_REG / CSR_GIO_CHICKEN_BITS.
     inline constexpr u32 gio_l0s_disabled          = 0x00000002;
@@ -159,19 +159,19 @@ namespace astia::intel8265 {
 
     // Extended FW SRAM window and the LMPM_CHICK bit that unlocks it
     // (iwlwifi pcie/trans.c: IWL_FW_MEM_EXTENDED_START/END, LMPM_CHICK).
-    inline constexpr u32 fw_mem_extended_start            = 0x00040000;
-    inline constexpr u32 fw_mem_extended_end              = 0x00057fff;
-    inline constexpr u32 lmpm_chick_extended_addr_space   = 0x00000001;
+    inline constexpr u32 fw_mem_extended_start          = 0x00040000;
+    inline constexpr u32 fw_mem_extended_end            = 0x00057fff;
+    inline constexpr u32 lmpm_chick_extended_addr_space = 0x00000001;
 
     // Keep-warm buffer and the scheduler's global control register.
-    inline constexpr u32 fh_kw_mem_addr     = fh_mem_lower_bound + 0x97c;
-    inline constexpr u32 scd_gp_ctrl        = 0xa02da8;
-    inline constexpr u32 scd_dram_base_addr = 0xa02c08;
-    inline constexpr u32 scd_sram_base_addr = 0xa02c00;
-    inline constexpr u32 scd_txfact         = 0xa02c10;
-    inline constexpr u32 scd_active         = 0xa02c14;
-    inline constexpr u32 scd_aggr_sel       = 0xa02e48;
-    inline constexpr u32 scd_en_ctrl        = 0xa02e54;
+    inline constexpr u32 fh_kw_mem_addr      = fh_mem_lower_bound + 0x97c;
+    inline constexpr u32 scd_gp_ctrl         = 0xa02da8;
+    inline constexpr u32 scd_dram_base_addr  = 0xa02c08;
+    inline constexpr u32 scd_sram_base_addr  = 0xa02c00;
+    inline constexpr u32 scd_txfact          = 0xa02c10;
+    inline constexpr u32 scd_active          = 0xa02c14;
+    inline constexpr u32 scd_aggr_sel        = 0xa02e48;
+    inline constexpr u32 scd_en_ctrl         = 0xa02e54;
     inline constexpr u32 scd_queue_chain_sel = 0xa02ce8;
 
     inline constexpr u32 scd_context_mem_lower_bound = 0x600;

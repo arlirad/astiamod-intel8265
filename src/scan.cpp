@@ -54,13 +54,13 @@ namespace astia::intel8265 {
         if (payload == nullptr || length < mpdu_start_bytes + ies_offset)
             return;
 
-        const u8* frame = payload + mpdu_start_bytes;
+        const u8* frame     = payload + mpdu_start_bytes;
         const usz available = length - mpdu_start_bytes;
 
         // iwl_rx_mpdu_res_start.byte_count carries the frame length at the
         // start of the payload; trust it only within the received buffer.
-        const u32 byte_count =
-            static_cast<u32>(payload[0]) | static_cast<u32>(payload[1]) << 8;
+        const u32 byte_count = static_cast<u32>(payload[0]) | static_cast<u32>(payload[1])
+                                                                  << 8;
         const usz frame_length = byte_count < available ? byte_count : available;
 
         if (frame_length < ies_offset)
@@ -80,8 +80,8 @@ namespace astia::intel8265 {
         usz position = ies_offset;
 
         while (position + 2 <= frame_length) {
-            const u8 id     = frame[position];
-            const u8 size   = frame[position + 1];
+            const u8  id    = frame[position];
+            const u8  size  = frame[position + 1];
             const usz start = position + 2;
 
             if (start + size > frame_length)
@@ -103,14 +103,15 @@ namespace astia::intel8265 {
                 parsed.cipher = 1;
 
                 if (size >= 8) {
-                    usz at = 2 + 4; // version, group cipher
+                    usz       at         = 2 + 4; // version, group cipher
                     const usz pair_count = static_cast<usz>(frame[start + at]) |
                                            static_cast<usz>(frame[start + at + 1]) << 8;
                     at += 2 + pair_count * 4;
 
                     if (at + 2 <= size) {
                         const usz akm_count = static_cast<usz>(frame[start + at]) |
-                                              static_cast<usz>(frame[start + at + 1]) << 8;
+                                              static_cast<usz>(frame[start + at + 1])
+                                                  << 8;
                         at += 2;
 
                         if (akm_count != 0 && at + 4 <= size &&

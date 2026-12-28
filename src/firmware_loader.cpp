@@ -126,9 +126,8 @@ namespace astia::intel8265 {
                                   chunk_destination <= fw_mem_extended_end;
 
             if (extended) {
-                _link.write_prph(prph_lmpm_chick,
-                                 _link.read_prph(prph_lmpm_chick) |
-                                     lmpm_chick_extended_addr_space);
+                _link.write_prph(prph_lmpm_chick, _link.read_prph(prph_lmpm_chick) |
+                                                      lmpm_chick_extended_addr_space);
             }
 
             _link.program_fh(chunk_destination, device, static_cast<u32>(bytes));
@@ -136,9 +135,8 @@ namespace astia::intel8265 {
             const bool complete = _link.wait_fh_tx();
 
             if (extended) {
-                _link.write_prph(prph_lmpm_chick,
-                                 _link.read_prph(prph_lmpm_chick) &
-                                     ~lmpm_chick_extended_addr_space);
+                _link.write_prph(prph_lmpm_chick, _link.read_prph(prph_lmpm_chick) &
+                                                      ~lmpm_chick_extended_addr_space);
             }
 
             _dma.release();

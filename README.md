@@ -21,8 +21,11 @@ Standalone (unit tests only), against an Astia checkout:
 
 ## Layout
 
-- `driver.cpp/.hpp` - PCIe 8265 driver (transport, firmware, init/runtime)
-- `transport.*`, `rx.*`, `tx.*`, `firmware_loader.*`, `mvm.*`, `alive.*`
-- `nvm_gt.hpp`, `phy_db_gt.hpp` - reference data captured from stock iwlwifi
-- `STATUS.md` - the bring-up record and open questions
+- `intel8265/` - module manifest (`module.yaml`) and kernel CMake integration
+- `src/` - driver sources and headers:
+  - `driver.cpp/.hpp` - PCIe 8265 driver (transport, firmware, init/runtime)
+  - `transport.*`, `rx.*`, `tx.*`, `firmware_loader.*`, `mvm.*`, `alive.*`,
+    `scan.*`
+  - `nvm_gt.hpp`, `phy_db_gt.hpp` - reference data captured from stock iwlwifi
 - `tests/` - host unit tests
+- `docs/STATUS.md` - the bring-up record and open questions

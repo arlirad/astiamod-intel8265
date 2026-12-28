@@ -148,8 +148,7 @@ namespace astia::intel8265 {
         span<u8> data_host;
         u64      data_device = 0;
 
-        if (!_dma.region(region_aux_data, slots * aux_slot_bytes, data_host,
-                         data_device))
+        if (!_dma.region(region_aux_data, slots * aux_slot_bytes, data_host, data_device))
             return false;
 
         clear(tfd_host);
@@ -168,8 +167,7 @@ namespace astia::intel8265 {
 
         // The FH needs the aux queue's TFD ring base before the firmware
         // schedules it (iwl_trans_txq_enable_cfg writes the doorbell too).
-        _link.write(fh_mem_cbbc_queue(aux_queue_id),
-                    static_cast<u32>(tfd_device >> 8));
+        _link.write(fh_mem_cbbc_queue(aux_queue_id), static_cast<u32>(tfd_device >> 8));
         _link.write(hbus_targ_wrptr, aux_queue_id << 8);
 
         const u32 cbbc = _link.read(fh_mem_cbbc_queue(aux_queue_id));
@@ -199,8 +197,7 @@ namespace astia::intel8265 {
         _aux_write_ptr = 0;
 
         // Deactivate the queue before reconfiguring it.
-        _link.write_prph(scd_queue_status_bits(queue),
-                         1u << scd_queue_stts_pos_act_en);
+        _link.write_prph(scd_queue_status_bits(queue), 1u << scd_queue_stts_pos_act_en);
 
         _link.write_prph(scd_queue_chain_sel,
                          _link.read_prph(scd_queue_chain_sel) | (1u << queue));
@@ -208,8 +205,8 @@ namespace astia::intel8265 {
         u32 aggr = _link.read_prph(scd_aggr_sel);
 
         if (aggregate) {
-            const u32 addr = base + scd_trans_tbl_offset_queue(queue);
-            u32       table = 0;
+            const u32 addr   = base + scd_trans_tbl_offset_queue(queue);
+            u32       table  = 0;
             const u16 ra_tid = static_cast<u16>(tid);
 
             (void) _link.read_mem(addr, &table, 1);
@@ -235,16 +232,14 @@ namespace astia::intel8265 {
         const u32 context = (window & 0x7fu) | ((window & 0x7fu) << 16);
 
         (void) _link.write_mem(base + scd_context_queue_offset(queue), &zero, 1);
-        (void) _link.write_mem(base + scd_context_queue_offset(queue) + 4, &context,
-                               1);
+        (void) _link.write_mem(base + scd_context_queue_offset(queue) + 4, &context, 1);
 
         _link.write_prph(scd_queue_status_bits(queue),
                          (1u << scd_queue_stts_pos_active) |
                              (static_cast<u32>(fifo) << scd_queue_stts_pos_txf) |
                              (1u << scd_queue_stts_pos_wsl) | scd_queue_stts_mask);
 
-        _link.write_prph(scd_en_ctrl,
-                         _link.read_prph(scd_en_ctrl) | (1u << queue));
+        _link.write_prph(scd_en_ctrl, _link.read_prph(scd_en_ctrl) | (1u << queue));
 
         _link.release_nic_access();
 
@@ -257,12 +252,9 @@ namespace astia::intel8265 {
 
         const u32 queue = aux_queue_id;
 
-        _link.write_prph(scd_en_ctrl,
-                         _link.read_prph(scd_en_ctrl) & ~(1u << queue));
-        _link.write_prph(scd_queue_status_bits(queue),
-                         1u << scd_queue_stts_pos_act_en);
-        _link.write_prph(scd_aggr_sel,
-                         _link.read_prph(scd_aggr_sel) & ~(1u << queue));
+        _link.write_prph(scd_en_ctrl, _link.read_prph(scd_en_ctrl) & ~(1u << queue));
+        _link.write_prph(scd_queue_status_bits(queue), 1u << scd_queue_stts_pos_act_en);
+        _link.write_prph(scd_aggr_sel, _link.read_prph(scd_aggr_sel) & ~(1u << queue));
 
         _link.release_nic_access();
 
@@ -270,14 +262,13 @@ namespace astia::intel8265 {
     }
 
     bool tx_queue::send_frame(span<const u8> frame, u8 sta_id, u32 rate_n_flags,
-                              u8 sec_ctl, const u8* key, u8* slot_out) {
+                              u8 sec_ctl, const u8* key, u32* slot_out) {
         if (frame.size() < 24 || _aux_tfd_host.empty())
             return false;
 
-        const u16 fc      = static_cast<u16>(frame[0]) |
-                       static_cast<u16>(frame[1]) << 8;
-        const u8 type    = static_cast<u8>((fc >> 2) & 0x3);
-        const u8 subtype = static_cast<u8>((fc >> 4) & 0xf);
+        const u16 fc      = static_cast<u16>(frame[0]) | static_cast<u16>(frame[1]) << 8;
+        const u8  type    = static_cast<u8>((fc >> 2) & 0x3);
+        const u8  subtype = static_cast<u8>((fc >> 4) & 0xf);
 
         usz hdr_len = 24;
 
@@ -302,8 +293,7 @@ namespace astia::intel8265 {
         cmd[0] = 0x1c; // TX_CMD
         cmd[1] = 0;    // legacy group
 
-        const u16 sequence =
-            static_cast<u16>((aux_queue_id & 0x1f) << 8 | (slot & 0xff));
+        const u16 sequence = static_cast<u16>((aux_queue_id & 0x1f) << 8 | (slot & 0xff));
 
         cmd[2] = static_cast<u8>(sequence);
         cmd[3] = static_cast<u8>(sequence >> 8);
@@ -338,7 +328,7 @@ namespace astia::intel8265 {
         put_le32(tx + 40, 0xffffffffu); // life_time infinite
         tx[49] = 60;                    // rts retry limit
         tx[50] = 15;                    // data retry limit
-        tx[51] = management ? 8 : 0; // IWL_MAX_TID_COUNT / non-QoS data TID
+        tx[51] = management ? 8 : 0;    // IWL_MAX_TID_COUNT / non-QoS data TID
 
         put_le16(tx + 52, static_cast<u16>(assoc_req ? 3 : 2));
 
@@ -407,11 +397,9 @@ namespace astia::intel8265 {
         // CCMP adds the 8-byte MIC on top of the frame length, CRC and
         // delimiter, exactly like iwl_txq_gen1_update_byte_cnt_tbl().
         const u32 auth_overhead = (sec_ctl & 0x07u) == 0x02u ? 8u : 0u;
-        const u32 bc_len =
-            (tx_cmd_len + auth_overhead + 4 + 4 + 3) / 4;
+        const u32 bc_len        = (tx_cmd_len + auth_overhead + 4 + 4 + 3) / 4;
         const u16 bc_entry = static_cast<u16>(bc_len | (static_cast<u32>(sta_id) << 12));
-        const usz bc_index =
-            aux_queue_id * bc_entries + slot;
+        const usz bc_index = aux_queue_id * bc_entries + slot;
 
         put_le16(_bc_host.data() + bc_index * bc_entry_bytes, bc_entry);
 
@@ -422,13 +410,12 @@ namespace astia::intel8265 {
         }
 
         if (slot_out != nullptr)
-            *slot_out = static_cast<u8>(slot);
+            *slot_out = slot;
 
         _aux_write_ptr = (slot + 1) & (slots - 1);
 
         if (_link.grab_nic_access()) {
-            _link.write(hbus_targ_wrptr,
-                        _aux_write_ptr | (aux_queue_id << 8));
+            _link.write(hbus_targ_wrptr, _aux_write_ptr | (aux_queue_id << 8));
             _link.release_nic_access();
         }
 
@@ -438,12 +425,12 @@ namespace astia::intel8265 {
     void tx_queue::dump_slot(u32 slot) const {
         using logs = astia::log::context<"intel8265">;
 
-        const u8* tfd = _tfd_host.data() + slot * tfd_bytes;
+        const u8* tfd  = _tfd_host.data() + slot * tfd_bytes;
         const u32 addr = static_cast<u32>(tfd[4]) | static_cast<u32>(tfd[5]) << 8 |
                          static_cast<u32>(tfd[6]) << 16 | static_cast<u32>(tfd[7]) << 24;
 
         const usz bc_index = queue_id * bc_entries + slot;
-        const u32 bc = static_cast<u32>(_bc_host[bc_index * bc_entry_bytes]) |
+        const u32 bc       = static_cast<u32>(_bc_host[bc_index * bc_entry_bytes]) |
                        static_cast<u32>(_bc_host[bc_index * bc_entry_bytes + 1]) << 8;
 
         if (addr < static_cast<u32>(_cmd_device) ||
@@ -455,8 +442,7 @@ namespace astia::intel8265 {
         const u8* hdr = _cmd_host.data() + (addr - static_cast<u32>(_cmd_device));
 
         logs::info("slot %x tb=%x bc=%x hdr=%x.%x seq=%x", slot, addr, bc, hdr[1], hdr[0],
-                   static_cast<unsigned>(hdr[2]) |
-                       static_cast<unsigned>(hdr[3]) << 8);
+                   static_cast<unsigned>(hdr[2]) | static_cast<unsigned>(hdr[3]) << 8);
         astia::log::flush();
     }
 

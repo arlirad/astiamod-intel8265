@@ -91,9 +91,7 @@ jobs:
 
       - name: Validate the module manifest
         run: |
-          mkdir -p build/manifests/intel8265
-          cp module.yaml build/manifests/intel8265/module.yaml
           python3 kernel/tools/devd_manifest.py \
-            --modules build/manifests \
+            --modules . \
             --output build/devd.index
           cat build/devd.index

@@ -33,6 +33,6 @@ cmake -S "$root" -B "$build" -G Ninja \
 cmake --build "$build" --target intel8265_module --parallel \
     "${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}"
 
-cp "$build/intel8265.km" "$out/intel8265.km"
+cp "$build/intel8265/intel8265.km" "$out/intel8265.km"
 
 echo "built intel8265 module: $out/intel8265.km"

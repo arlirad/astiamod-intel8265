@@ -3,8 +3,8 @@
 #include <cstdio>
 
 namespace {
-    using astia::u8;
     using astia::u16;
+    using astia::u8;
     using astia::usz;
     using namespace astia::intel8265;
 
@@ -72,7 +72,7 @@ namespace {
         /// Turn the frame into an REPLY_RX_MPDU payload: 4-byte res_start
         /// followed by the frame, with byte_count set to the frame length.
         static void to_mpdu(builder& frame, u8* out, usz& out_length) {
-            out_length = 0;
+            out_length        = 0;
             out[out_length++] = static_cast<u8>(frame.length);
             out[out_length++] = static_cast<u8>(frame.length >> 8);
             out[out_length++] = 0;
@@ -234,8 +234,7 @@ namespace {
         usz mpdu_length = 0;
 
         for (usz index = 0; index < scan_bss_max + 4; ++index) {
-            u8 bssid[6] = {0x02, 0x00, 0x00, 0x00, 0x00,
-                           static_cast<u8>(index + 1)};
+            u8      bssid[6] = {0x02, 0x00, 0x00, 0x00, 0x00, static_cast<u8>(index + 1)};
             builder frame;
 
             frame.header(0x08, bssid);
