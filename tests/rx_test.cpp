@@ -147,38 +147,56 @@ namespace {
               "write pointer is updated");
     }
 
-    void test_receive_spanning() {
+    void test_receive_packed() {
         fake_platform hardware;
         fake_rx_dma   dma;
         transport     link(hardware);
         rx_queue      queue(link, dma);
 
-        check(queue.init(), "RX queue initializes for a large frame");
+        check(queue.init(), "RX queue initializes for packed commands");
 
         u8* status = dma.storage + fake_rx_dma::slot_bytes;
 
-        status[0] = 2;
-
-        // The length field excludes itself, so this frame still spans two RBs.
-        const u32 length = rx_buffer_bytes + 4;
+        status[0] = 1;
 
         u8* first  = dma.storage + 2 * fake_rx_dma::slot_bytes;
-        u8* second = first + rx_buffer_bytes;
+        u8* second = first + fh_frame_align;
 
+        const u32 length = 12;
+
+        // Two commands in one 4 KiB RB, plus the firmware end marker.
         first[0]  = static_cast<u8>(length);
-        first[1]  = static_cast<u8>(length >> 8);
         first[4]  = 0x42;
-        second[0] = 0x99;
+        first[8]  = 0xaa;
+        second[0] = static_cast<u8>(length);
+        second[4] = 0x43;
+        second[8] = 0xbb;
 
-        astia::u8 buffer[rx_buffer_bytes * 2]{};
+        u8* marker = second + fh_frame_align;
+
+        marker[0] = static_cast<u8>(fh_frame_invalid);
+        marker[1] = static_cast<u8>(fh_frame_invalid >> 8);
+        marker[2] = static_cast<u8>(fh_frame_invalid >> 16);
+        marker[3] = static_cast<u8>(fh_frame_invalid >> 24);
+
+        astia::u8 buffer[rx_buffer_bytes]{};
         rx_packet packet;
 
         check(queue.next_frame(span<u8>(buffer, sizeof buffer), packet),
-              "a frame spanning two RBs is reassembled");
-        check(packet.cmd == 0x42, "header comes from the first RB");
-        check(packet.payload_length == length - 4, "total length is used");
-        check(packet.payload[rx_buffer_bytes - 8] == 0x99,
-              "continuation bytes follow the first RB");
+              "the first command in an RB is returned");
+        check(packet.cmd == 0x42 && packet.payload[0] == 0xaa,
+              "the first command is decoded");
+
+        check(queue.next_frame(span<u8>(buffer, sizeof buffer), packet),
+              "the second command in the same RB is returned");
+        check(packet.cmd == 0x43 && packet.payload[0] == 0xbb,
+              "the second command is aligned after the first");
+
+        check(!queue.next_frame(span<u8>(buffer, sizeof buffer), packet),
+              "the end marker releases the RB");
+        check(queue.read_index() == 1, "the RB was consumed exactly once");
+        check(hardware.registers[fh_rscsr_chnl0_wptr / 4] == 0,
+              "the write pointer is updated after the RB");
     }
 
     void test_failure() {
@@ -198,7 +216,7 @@ namespace {
 int main() {
     test_init();
     test_receive();
-    test_receive_spanning();
+    test_receive_packed();
     test_failure();
 
     if (failures != 0) {

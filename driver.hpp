@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/api/wifi.h>
 #include <astia/core/task.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
@@ -50,13 +51,12 @@ namespace astia::intel8265 {
 
         bool connect(const char* ssid, const char* passphrase) override;
 
-        bool disconnect() override {
-            return false;
-        }
+        bool disconnect() override;
+        bool connected() const override;
 
-        bool connected() const override {
-            return false;
-        }
+        bool set_key(astia::u8 kind, const astia::u8* key, astia::usz length) override;
+
+        bool eapol(const astia::u8* frame, astia::usz length) override;
 
         private:
         driver* _owner = nullptr;
@@ -92,10 +92,23 @@ namespace astia::intel8265 {
         /// SCD enables, FH TSSR status/error, interrupt status, GP_CNTRL and
         /// the raw head TFD (iwlwifi's stuck-TX diagnostics).
         void log_scd_snapshot(const char* tag);
-        bool send_mvm_command(u8 cmd, u8 group, span<const u8> payload);
+        bool send_mvm_command(u8 cmd, u8 group, span<const u8> payload,
+                              u32* status = nullptr);
         bool run_scan();
         usz  copy_scan_results(astia::wifi::bss_info* out, usz capacity) const;
         bool connect_station(const char* ssid, const char* passphrase);
+        bool disconnect_station();
+        bool send_phy_context(u8 action, u8 band, u8 channel);
+        bool send_auth_frame(const scan_bss& target);
+        bool send_assoc_frame(const scan_bss& target);
+        bool install_key(u8 kind, const u8* key, usz length);
+        bool send_eapol_frame(const u8* frame, usz length);
+        bool extract_eapol(const rx_packet& packet, u8* out, usz& length) const;
+        void capture_eapol(const rx_packet& packet);
+        bool pop_eapol(u8* out, usz& length);
+        bool wait_eapol(u32 microseconds, u8* out, usz& length);
+        void emit_eapol_event(const u8* frame, usz length);
+        u32  device_index() const;
         bool send_paging(const firmware_image& image, u32 paging_size);
         bool nvm_command(span<const u8> request, span<u8> out,
                          u16& response_offset, u16& returned, u16& section_size,
@@ -119,6 +132,14 @@ namespace astia::intel8265 {
         rx_queue                   _rx{_link, _rx_dma};
         tx_queue                   _tx{_link, _rx_dma};
         scan_table                 _scan;
+        u8                         _mac[6]{};
+        scan_bss                   _current{};
+        bool                       _associated = false;
+        bool                       _connected  = false;
+        u8                         _eapol_frames[4][ASTIA_WIFI_EAPOL_MAX]{};
+        u16                        _eapol_sizes[4]{};
+        u8                         _eapol_head  = 0;
+        u8                         _eapol_count = 0;
         radio                      _radio;
         astia::wifi::device*       _published = nullptr;
     };

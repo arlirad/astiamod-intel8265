@@ -2010,3 +2010,14 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   payload, open-system auth + assoc frames, ADD_STA for AP, MAC_CONTEXT
   filter for data/EAPOL RX, ADD_STA_KEY, and a background RX/EAPOL
   event path into the wifi netlink layer.
+- Station association and WPA2-PSK verified on the 8265 with a real AP:
+  open-system auth (status 0) and association (status 0, AID 3) complete
+  through queue 5, the MAC context gets `is_assoc`/AID/beacon/DTIM/listen,
+  ADD_STA carries the AID, and queue 5 is switched from management TID 8 to
+  non-QoS data TID 0 (non-aggregate, FIFO 3).  The netlink EAPOL event path
+  delivers M1 to wpad and sends M2/M4 as 802.11 data frames (LLC/SNAP) on
+  queue 5; hostapd rejected an M2 with empty Key Data because it classifies
+  zero-length Key Data as message 4/4, so M2 now carries the same RSN IE as
+  the association request.  The full 4-way handshake completes, ADD_STA_KEY
+  v1 installs pairwise and group CCMP keys, the firmware error table stays
+  zero, and `wpad list` reports `1 iwl8265 connected`.

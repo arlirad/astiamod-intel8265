@@ -117,6 +117,7 @@ namespace astia::intel8265 {
         u64      _buffers_device = 0;
         u32      _read           = 0;
         u32      _read_seq       = 0;
+        u32      _read_offset    = 0;
         u32      _write          = 0;
         rx_event _events[event_max]{};
         usz      _event_count = 0;

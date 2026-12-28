@@ -75,14 +75,14 @@ namespace astia::intel8265 {
             const usz bc_index = queue_id * bc_entries + _write_ptr;
             const u16 bc_entry = static_cast<u16>((length + 8 + 3) & ~usz{3});
 
-            _bc_host[bc_index * 4]     = static_cast<u8>(bc_entry);
-            _bc_host[bc_index * 4 + 1] = static_cast<u8>(bc_entry >> 8);
+            _bc_host[bc_index * bc_entry_bytes]     = static_cast<u8>(bc_entry);
+            _bc_host[bc_index * bc_entry_bytes + 1] = static_cast<u8>(bc_entry >> 8);
 
             if (_write_ptr < 64) {
                 const usz bc_dup = queue_id * bc_entries + 256 + _write_ptr;
 
-                _bc_host[bc_dup * 4]     = static_cast<u8>(bc_entry);
-                _bc_host[bc_dup * 4 + 1] = static_cast<u8>(bc_entry >> 8);
+                _bc_host[bc_dup * bc_entry_bytes]     = static_cast<u8>(bc_entry);
+                _bc_host[bc_dup * bc_entry_bytes + 1] = static_cast<u8>(bc_entry >> 8);
             }
         }
 
@@ -115,6 +115,314 @@ namespace astia::intel8265 {
         _link.write(hbus_targ_wrptr, _write_ptr | (queue_id << 8));
     }
 
+    namespace {
+        void put_le16(u8* out, u16 value) {
+            out[0] = static_cast<u8>(value);
+            out[1] = static_cast<u8>(value >> 8);
+        }
+
+        void put_le32(u8* out, u32 value) {
+            out[0] = static_cast<u8>(value);
+            out[1] = static_cast<u8>(value >> 8);
+            out[2] = static_cast<u8>(value >> 16);
+            out[3] = static_cast<u8>(value >> 24);
+        }
+    } // namespace
+
+    bool tx_queue::init_aux() {
+        using logs = astia::log::context<"intel8265">;
+
+        span<u8> tfd_host;
+        u64      tfd_device = 0;
+
+        if (!_dma.region(region_aux_tfd, slots * tfd_bytes, tfd_host, tfd_device))
+            return false;
+
+        span<u8> first_host;
+        u64      first_device = 0;
+
+        if (!_dma.region(region_aux_first, slots * aux_first_bytes, first_host,
+                         first_device))
+            return false;
+
+        span<u8> data_host;
+        u64      data_device = 0;
+
+        if (!_dma.region(region_aux_data, slots * aux_slot_bytes, data_host,
+                         data_device))
+            return false;
+
+        clear(tfd_host);
+        clear(first_host);
+        clear(data_host);
+
+        _aux_tfd_host     = tfd_host;
+        _aux_first_host   = first_host;
+        _aux_data_host    = data_host;
+        _aux_first_device = first_device;
+        _aux_data_device  = data_device;
+        _aux_write_ptr    = 0;
+
+        if (!_link.grab_nic_access())
+            return false;
+
+        // The FH needs the aux queue's TFD ring base before the firmware
+        // schedules it (iwl_trans_txq_enable_cfg writes the doorbell too).
+        _link.write(fh_mem_cbbc_queue(aux_queue_id),
+                    static_cast<u32>(tfd_device >> 8));
+        _link.write(hbus_targ_wrptr, aux_queue_id << 8);
+
+        const u32 cbbc = _link.read(fh_mem_cbbc_queue(aux_queue_id));
+
+        _link.release_nic_access();
+
+        logs::info("aux queue tfd=%llx first=%llx data=%llx cbbc=%x",
+                   static_cast<unsigned long long>(tfd_device),
+                   static_cast<unsigned long long>(first_device),
+                   static_cast<unsigned long long>(data_device),
+                   static_cast<unsigned>(cbbc));
+        astia::log::flush();
+
+        return true;
+    }
+
+    bool tx_queue::start_aux(u8 tid, bool aggregate, u8 fifo, u8 window) {
+        if (_aux_tfd_host.empty() || _scd_base == 0)
+            return false;
+
+        if (!_link.grab_nic_access())
+            return false;
+
+        const u32 queue = aux_queue_id;
+        const u32 base  = _scd_base;
+
+        _aux_write_ptr = 0;
+
+        // Deactivate the queue before reconfiguring it.
+        _link.write_prph(scd_queue_status_bits(queue),
+                         1u << scd_queue_stts_pos_act_en);
+
+        _link.write_prph(scd_queue_chain_sel,
+                         _link.read_prph(scd_queue_chain_sel) | (1u << queue));
+
+        u32 aggr = _link.read_prph(scd_aggr_sel);
+
+        if (aggregate) {
+            const u32 addr = base + scd_trans_tbl_offset_queue(queue);
+            u32       table = 0;
+            const u16 ra_tid = static_cast<u16>(tid);
+
+            (void) _link.read_mem(addr, &table, 1);
+
+            if ((queue & 1u) != 0)
+                table = (table & 0xffffu) | (static_cast<u32>(ra_tid) << 16);
+            else
+                table = (table & 0xffff0000u) | ra_tid;
+
+            (void) _link.write_mem(addr, &table, 1);
+
+            aggr |= 1u << queue;
+        }
+        else {
+            aggr &= ~(1u << queue);
+        }
+
+        _link.write_prph(scd_aggr_sel, aggr);
+        _link.write(hbus_targ_wrptr, queue << 8);
+        _link.write_prph(scd_queue_rdptr(queue), 0);
+
+        const u32 zero    = 0;
+        const u32 context = (window & 0x7fu) | ((window & 0x7fu) << 16);
+
+        (void) _link.write_mem(base + scd_context_queue_offset(queue), &zero, 1);
+        (void) _link.write_mem(base + scd_context_queue_offset(queue) + 4, &context,
+                               1);
+
+        _link.write_prph(scd_queue_status_bits(queue),
+                         (1u << scd_queue_stts_pos_active) |
+                             (static_cast<u32>(fifo) << scd_queue_stts_pos_txf) |
+                             (1u << scd_queue_stts_pos_wsl) | scd_queue_stts_mask);
+
+        _link.write_prph(scd_en_ctrl,
+                         _link.read_prph(scd_en_ctrl) | (1u << queue));
+
+        _link.release_nic_access();
+
+        return true;
+    }
+
+    bool tx_queue::stop_aux() {
+        if (!_link.grab_nic_access())
+            return false;
+
+        const u32 queue = aux_queue_id;
+
+        _link.write_prph(scd_en_ctrl,
+                         _link.read_prph(scd_en_ctrl) & ~(1u << queue));
+        _link.write_prph(scd_queue_status_bits(queue),
+                         1u << scd_queue_stts_pos_act_en);
+        _link.write_prph(scd_aggr_sel,
+                         _link.read_prph(scd_aggr_sel) & ~(1u << queue));
+
+        _link.release_nic_access();
+
+        return true;
+    }
+
+    bool tx_queue::send_frame(span<const u8> frame, u8 sta_id, u32 rate_n_flags) {
+        if (frame.size() < 24 || _aux_tfd_host.empty())
+            return false;
+
+        const u16 fc      = static_cast<u16>(frame[0]) |
+                       static_cast<u16>(frame[1]) << 8;
+        const u8 type    = static_cast<u8>((fc >> 2) & 0x3);
+        const u8 subtype = static_cast<u8>((fc >> 4) & 0xf);
+
+        usz hdr_len = 24;
+
+        if (type == 2 && (subtype & 0x8) != 0)
+            hdr_len += 2; // QoS data
+
+        if ((type == 2 || type == 0) && (fc & 0x8000) != 0)
+            hdr_len += 4; // HT control / +HTC
+
+        if (frame.size() < hdr_len || hdr_len > 64)
+            return false;
+
+        const u32 frame_len   = static_cast<u32>(frame.size());
+        const u32 payload_len = static_cast<u32>(frame.size() - hdr_len);
+        const u32 slot        = _aux_write_ptr;
+        const u32 tx_cmd_len  = frame_len; // iwl_mvm_set_tx_cmd: skb->len
+
+        // dev_cmd: 4-byte iwl_cmd_header, 56-byte iwl_tx_cmd (API v6) and
+        // the 802.11 header inside tx_cmd->hdr.
+        u8 cmd[4 + 56 + 64]{};
+
+        cmd[0] = 0x1c; // TX_CMD
+        cmd[1] = 0;    // legacy group
+
+        const u16 sequence =
+            static_cast<u16>((aux_queue_id & 0x1f) << 8 | (slot & 0xff));
+
+        cmd[2] = static_cast<u8>(sequence);
+        cmd[3] = static_cast<u8>(sequence >> 8);
+
+        u8* tx = cmd + 4;
+
+        put_le16(tx + 0, static_cast<u16>(tx_cmd_len));
+        // offload_assist[12:8] = MAC header length in 16-bit words.
+        put_le16(tx + 2, static_cast<u16>((hdr_len / 2) << 8));
+
+        u32 tx_flags = 0x00000008u | 0x00002000u; // ACK | SEQ_CTL
+
+        if (hdr_len % 4 != 0)
+            tx_flags |= 1u << 20; // TX_CMD_FLG_MH_PAD
+
+        const bool management = type == 0;
+        const bool assoc_req  = management && (subtype == 0x00 || subtype == 0x02);
+
+        put_le32(tx + 4, tx_flags);
+        put_le32(tx + 12, rate_n_flags);
+
+        tx[16] = sta_id;
+        tx[17] = 0; // sec_ctl: unencrypted
+        tx[18] = 0; // initial_rate_index
+        tx[19] = 0;
+
+        put_le32(tx + 40, 0xffffffffu); // life_time infinite
+        tx[49] = 60;                    // rts retry limit
+        tx[50] = 15;                    // data retry limit
+        tx[51] = management ? 8 : 0; // IWL_MAX_TID_COUNT / non-QoS data TID
+
+        put_le16(tx + 52, static_cast<u16>(assoc_req ? 3 : 2));
+
+        for (usz index = 0; index < hdr_len; ++index)
+            tx[56 + index] = frame[index];
+
+        u8* first = _aux_first_host.data() + slot * aux_first_bytes;
+
+        for (usz index = 0; index < aux_first_bytes; ++index)
+            first[index] = 0;
+
+        for (usz index = 0; index < 20; ++index)
+            first[index] = cmd[index];
+
+        const u64 scratch =
+            _aux_first_device + static_cast<u64>(slot) * aux_first_bytes + 4 + 8;
+
+        put_le32(tx + 44, static_cast<u32>(scratch));
+        tx[48] = static_cast<u8>((scratch >> 32) & 0xf);
+
+        const usz tb1_len     = 4 + 56 + hdr_len - 20;
+        const usz tb1_aligned = (tb1_len + 3) & ~usz{3};
+
+        if (tb1_aligned != tb1_len)
+            put_le32(tx + 4, tx_flags | (1u << 20)); // TX_CMD_FLG_MH_PAD
+
+        u8* data = _aux_data_host.data() + slot * aux_slot_bytes;
+
+        for (usz index = 0; index < 256; ++index)
+            data[index] = 0;
+
+        for (usz index = 0; index < tb1_len; ++index)
+            data[index] = cmd[20 + index];
+
+        for (usz index = 0; index < payload_len; ++index)
+            data[256 + index] = frame[hdr_len + index];
+
+        u8* tfd = _aux_tfd_host.data() + slot * tfd_bytes;
+
+        for (usz index = 0; index < tfd_bytes; ++index)
+            tfd[index] = 0;
+
+        u8 num_tbs = 0;
+
+        const auto set_tb = [&](u64 address, usz length) {
+            const usz base = 4 + static_cast<usz>(num_tbs) * 6;
+
+            put_le32(tfd + base, static_cast<u32>(address));
+            put_le16(tfd + base + 4,
+                     static_cast<u16>((static_cast<u32>(address >> 32) & 0xf) |
+                                      (static_cast<u32>(length) << 4)));
+            ++num_tbs;
+        };
+
+        set_tb(_aux_first_device + static_cast<u64>(slot) * aux_first_bytes, 20);
+        set_tb(_aux_data_device + static_cast<u64>(slot) * aux_slot_bytes + 0,
+               tb1_aligned);
+
+        if (payload_len != 0)
+            set_tb(_aux_data_device + static_cast<u64>(slot) * aux_slot_bytes + 256,
+                   payload_len);
+
+        tfd[3] = num_tbs;
+
+        // Byte-count table entry: DWORD count, station id in bits 12..15.
+        const u32 bc_len =
+            (tx_cmd_len + 4 + 4 + 3) / 4; // tx_len + CRC + delimiter, dwords
+        const u16 bc_entry = static_cast<u16>(bc_len | (static_cast<u32>(sta_id) << 12));
+        const usz bc_index =
+            aux_queue_id * bc_entries + slot;
+
+        put_le16(_bc_host.data() + bc_index * bc_entry_bytes, bc_entry);
+
+        if (slot < 64) {
+            const usz bc_dup = aux_queue_id * bc_entries + 256 + slot;
+
+            put_le16(_bc_host.data() + bc_dup * bc_entry_bytes, bc_entry);
+        }
+
+        _aux_write_ptr = (slot + 1) & (slots - 1);
+
+        if (_link.grab_nic_access()) {
+            _link.write(hbus_targ_wrptr,
+                        _aux_write_ptr | (aux_queue_id << 8));
+            _link.release_nic_access();
+        }
+
+        return true;
+    }
+
     void tx_queue::dump_slot(u32 slot) const {
         using logs = astia::log::context<"intel8265">;
 
@@ -123,8 +431,8 @@ namespace astia::intel8265 {
                          static_cast<u32>(tfd[6]) << 16 | static_cast<u32>(tfd[7]) << 24;
 
         const usz bc_index = queue_id * bc_entries + slot;
-        const u32 bc = static_cast<u32>(_bc_host[bc_index * 4]) |
-                       static_cast<u32>(_bc_host[bc_index * 4 + 1]) << 8;
+        const u32 bc = static_cast<u32>(_bc_host[bc_index * bc_entry_bytes]) |
+                       static_cast<u32>(_bc_host[bc_index * bc_entry_bytes + 1]) << 8;
 
         if (addr < static_cast<u32>(_cmd_device) ||
             addr + 4 > static_cast<u32>(_cmd_device) + cmd_buffer_bytes) {
@@ -152,14 +460,14 @@ namespace astia::intel8265 {
         // a one in them rather than zeroing them.
         const usz bc_index = queue_id * bc_entries + _read_ptr;
 
-        _bc_host[bc_index * 4]     = 1;
-        _bc_host[bc_index * 4 + 1] = 0;
+        _bc_host[bc_index * bc_entry_bytes]     = 1;
+        _bc_host[bc_index * bc_entry_bytes + 1] = 0;
 
         if (_read_ptr < 64) {
             const usz bc_dup = queue_id * bc_entries + 256 + _read_ptr;
 
-            _bc_host[bc_dup * 4]     = 1;
-            _bc_host[bc_dup * 4 + 1] = 0;
+            _bc_host[bc_dup * bc_entry_bytes]     = 1;
+            _bc_host[bc_dup * bc_entry_bytes + 1] = 0;
         }
 
         _read_ptr = (_read_ptr + 1) & (slots - 1);

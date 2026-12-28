@@ -101,6 +101,24 @@ namespace astia::intel8265 {
             }
             else if (id == ie_rsn) {
                 parsed.cipher = 1;
+
+                if (size >= 8) {
+                    usz at = 2 + 4; // version, group cipher
+                    const usz pair_count = static_cast<usz>(frame[start + at]) |
+                                           static_cast<usz>(frame[start + at + 1]) << 8;
+                    at += 2 + pair_count * 4;
+
+                    if (at + 2 <= size) {
+                        const usz akm_count = static_cast<usz>(frame[start + at]) |
+                                              static_cast<usz>(frame[start + at + 1]) << 8;
+                        at += 2;
+
+                        if (akm_count != 0 && at + 4 <= size &&
+                            frame[start + at] == 0x00 && frame[start + at + 1] == 0x0f &&
+                            frame[start + at + 2] == 0xac)
+                            parsed.akm = frame[start + at + 3];
+                    }
+                }
             }
 
             position = start + size;
@@ -125,6 +143,9 @@ namespace astia::intel8265 {
 
             if (parsed.cipher != 0)
                 entry.cipher = parsed.cipher;
+
+            if (parsed.akm != 0)
+                entry.akm = parsed.akm;
 
             return;
         }

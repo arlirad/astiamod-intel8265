@@ -61,7 +61,7 @@ namespace astia::intel8265 {
         }
 
         private:
-        static constexpr usz region_max = 8;
+        static constexpr usz region_max = 12;
 
         astia::mm::dma_buffer _regions[region_max];
     };

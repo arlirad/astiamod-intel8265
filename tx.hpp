@@ -19,7 +19,7 @@ namespace astia::intel8265 {
         static constexpr u32 fifo           = 7;
         static constexpr usz slots          = 256;
         static constexpr usz tfd_bytes      = 128;
-        static constexpr usz bc_entry_bytes = 4;
+        static constexpr usz bc_entry_bytes = 2;
         static constexpr usz queue_count    = 31;
         static constexpr usz bc_entries     = 256 + 64;
 
@@ -54,6 +54,36 @@ namespace astia::intel8265 {
         /// re-kicks the FH if the command interrupt edge was missed).
         void ring() const;
 
+        // The station management queue (DQA queue 5): iwlwifi's first
+        // IWL_MVM_DQA_MIN_MGMT_QUEUE queue, used for auth/assoc mgmt frames.
+        static constexpr u32 aux_queue_id    = 5;
+        static constexpr usz aux_first_bytes = 64;
+        static constexpr usz aux_slot_bytes  = 1024;
+        static constexpr usz region_aux_tfd  = 7;
+        static constexpr usz region_aux_first = 8;
+        static constexpr usz region_aux_data = 9;
+
+        /// Allocate the aux queue ring and advertise it to the FH.
+        bool init_aux();
+
+        /// Program the aux queue's host-side scheduler state (SCD status,
+        /// context, chain/aggregation bits and doorbell), matching
+        /// iwl_trans_pcie_txq_enable().
+        bool start_aux(u8 tid, bool aggregate, u8 fifo, u8 window);
+
+        /// Deactivate the aux queue's host-side scheduler state.
+        bool stop_aux();
+
+        /// Transmit one 802.11 frame (header + body) on the aux queue.
+        /// `sta_id` is the AP station (0); `rate_n_flags` uses the old rate
+        /// format.  Returns false when the frame is too large or unaligned.
+        bool send_frame(span<const u8> frame, u8 sta_id, u32 rate_n_flags);
+
+        /// Compatibility wrapper for management frames.
+        bool send_mgmt(span<const u8> frame, u8 sta_id, u32 rate_n_flags) {
+            return send_frame(frame, sta_id, rate_n_flags);
+        }
+
         private:
         transport&   _link;
         dma_regions& _dma;
@@ -66,5 +96,11 @@ namespace astia::intel8265 {
         u64          _bc_device = 0;
         span<u8>     _cmd_host;
         u64          _cmd_device = 0;
+        span<u8>     _aux_tfd_host;
+        span<u8>     _aux_first_host;
+        span<u8>     _aux_data_host;
+        u64          _aux_first_device = 0;
+        u64          _aux_data_device  = 0;
+        u32          _aux_write_ptr    = 0;
     };
 } // namespace astia::intel8265

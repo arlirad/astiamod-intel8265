@@ -1,10 +1,12 @@
 #include "driver.hpp"
 
+#include <astia/api/wifi.h>
 #include <astia/arch/timer.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/module.hpp>
+#include <astia/net/netlink.hpp>
 
 #include "dma.hpp"
 #include "firmware.hpp"
@@ -148,11 +150,32 @@ namespace astia::intel8265 {
         return _owner != nullptr && _owner->connect_station(ssid, passphrase);
     }
 
+    bool radio::disconnect() {
+        return _owner != nullptr && _owner->disconnect_station();
+    }
+
+    bool radio::connected() const {
+        return _owner != nullptr && _owner->_connected;
+    }
+
+    bool radio::set_key(astia::u8 kind, const astia::u8* key, astia::usz length) {
+        return _owner != nullptr && _owner->install_key(kind, key, length);
+    }
+
+    bool radio::eapol(const astia::u8* frame, astia::usz length) {
+        return _owner != nullptr && _owner->send_eapol_frame(frame, length);
+    }
+
     bool driver::connect_station(const char* ssid, const char* passphrase) {
         (void) passphrase;
 
         if (ssid == nullptr)
             return false;
+
+        _associated  = false;
+        _connected   = false;
+        _eapol_head  = 0;
+        _eapol_count = 0;
 
         usz length = 0;
 
@@ -162,10 +185,18 @@ namespace astia::intel8265 {
         if (length == 0 || length > scan_ssid_max)
             return false;
 
-        const scan_bss* target = nullptr;
+        const bool      wildcard = length == 1 && ssid[0] == '*';
+        const scan_bss* target   = nullptr;
 
         for (usz index = 0; index < _scan.count() && target == nullptr; ++index) {
             const scan_bss& bss = _scan.at(index);
+
+            if (wildcard) {
+                if (bss.ssid_length != 0)
+                    target = &bss;
+
+                continue;
+            }
 
             if (bss.ssid_length != length)
                 continue;
@@ -190,6 +221,13 @@ namespace astia::intel8265 {
 
             for (usz index = 0; index < _scan.count() && target == nullptr; ++index) {
                 const scan_bss& bss = _scan.at(index);
+
+                if (wildcard) {
+                    if (bss.ssid_length != 0)
+                        target = &bss;
+
+                    continue;
+                }
 
                 if (bss.ssid_length != length)
                     continue;
@@ -224,41 +262,1019 @@ namespace astia::intel8265 {
                    static_cast<unsigned>(target->bssid[5]),
                    static_cast<unsigned>(target->channel),
                    static_cast<unsigned>(target->cipher));
-        logs::info("connect: association path not implemented yet");
         astia::log::flush();
 
+        _current         = *target;
+        const u8 band    = target->channel > 14 ? 0 : 1;
+        const u8 channel = static_cast<u8>(target->channel);
+
+        struct phy_state {
+            u32  active_id   = 0xff;
+            u32  active_ptr  = 0;
+            u32  entry       = 0;
+            u32  valid       = 0;
+            u32  active_idx  = 0;
+            u32  pending_idx = 0;
+            u32  stored_ch   = 0;
+            u32  active_ci   = 0;
+            u32  pending_ci  = 0;
+            bool ok          = false;
+        };
+
+        const auto read_phy = [&]() -> phy_state {
+            phy_state state;
+
+            if (!_link.grab_nic_access())
+                return state;
+
+            u32 gb[2]{};
+            u32 meta[2]{};
+            u32 ctx[14]{};
+
+            (void) _link.read_mem(0x810da4, gb, 2);
+            (void) _link.read_mem(0x44dd1c, meta, 2);
+            (void) _link.read_mem(0x44dce4, ctx, 14);
+            _link.release_nic_access();
+
+            state.active_id   = gb[0] & 0xff;
+            state.active_ptr  = gb[1];
+            state.entry       = meta[1];
+            state.valid       = (meta[1] >> 0) & 0xff;
+            state.active_idx  = (meta[1] >> 8) & 0xff;
+            state.pending_idx = (meta[1] >> 16) & 0xff;
+            state.stored_ch   = (meta[1] >> 24) & 0xff;
+            state.active_ci   = ctx[(state.active_idx & 0x1f) * 7 + 2];
+            state.pending_ci  = ctx[(state.pending_idx & 0x1f) * 7 + 2];
+            state.ok          = state.active_id == 0 && state.valid == 1 &&
+                       (state.active_ci & 0xff) == band &&
+                       ((state.active_ci >> 8) & 0xff) == channel;
+            return state;
+        };
+
+        const auto log_phy = [&](const char* tag) {
+            const phy_state state = read_phy();
+
+            logs::info("phy %s: id=%x ptr=%x entry=%x valid=%u act=%u pend=%u "
+                       "ch=%u aci=%x pci=%x ok=%d",
+                       tag, static_cast<unsigned>(state.active_id),
+                       static_cast<unsigned>(state.active_ptr),
+                       static_cast<unsigned>(state.entry),
+                       static_cast<unsigned>(state.valid),
+                       static_cast<unsigned>(state.active_idx),
+                       static_cast<unsigned>(state.pending_idx),
+                       static_cast<unsigned>(state.stored_ch),
+                       static_cast<unsigned>(state.active_ci),
+                       static_cast<unsigned>(state.pending_ci),
+                       state.ok ? 1 : 0);
+
+            if (_link.grab_nic_access()) {
+                u32 iface[8]{};
+                u32 bind[12]{};
+
+                (void) _link.read_mem(0x8137bc, iface, 8);
+                (void) _link.read_mem(0x807618, bind, 12);
+                logs::info("iface %s: %x %x %x %x %x %x %x %x", tag,
+                           static_cast<unsigned>(iface[0]),
+                           static_cast<unsigned>(iface[1]),
+                           static_cast<unsigned>(iface[2]),
+                           static_cast<unsigned>(iface[3]),
+                           static_cast<unsigned>(iface[4]),
+                           static_cast<unsigned>(iface[5]),
+                           static_cast<unsigned>(iface[6]),
+                           static_cast<unsigned>(iface[7]));
+                logs::info("bind %s: %x %x %x %x %x %x %x %x %x %x", tag,
+                           static_cast<unsigned>(bind[0]),
+                           static_cast<unsigned>(bind[1]),
+                           static_cast<unsigned>(bind[2]),
+                           static_cast<unsigned>(bind[3]),
+                           static_cast<unsigned>(bind[4]),
+                           static_cast<unsigned>(bind[5]),
+                           static_cast<unsigned>(bind[6]),
+                           static_cast<unsigned>(bind[7]),
+                           static_cast<unsigned>(bind[8]),
+                           static_cast<unsigned>(bind[9]));
+
+                u32 ptr = iface[0];
+
+                if (ptr >= 0x400000 && ptr < 0x1000000 && (ptr & 3u) == 0) {
+                    u32 pfields[4]{};
+
+                    (void) _link.read_mem(ptr + 8, pfields, 4);
+                    logs::info("iface0 %s: p+8 %x %x %x %x", tag,
+                               static_cast<unsigned>(pfields[0]),
+                               static_cast<unsigned>(pfields[1]),
+                               static_cast<unsigned>(pfields[2]),
+                               static_cast<unsigned>(pfields[3]));
+                }
+                _link.release_nic_access();
+            }
+            astia::log::flush();
+
+            return state;
+        };
+
+        const auto drain_rx = [&](u32 micros) {
+            const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                                   _rx_scratch.pages() * astia::mm::heap::page_bytes);
+            rx_packet      pkt;
+
+            for (u32 waited = 0; waited < micros; waited += 2000) {
+                while (_rx.next_frame(scratch, pkt))
+                    log_notification(pkt);
+
+                _link.delay(2000);
+            }
+        };
+
+        const auto tune = [&](u8 action, const char* tag) {
+            const bool sent = send_phy_context(action, band, channel);
+
+            logs::info("phy %s: action=%u sent=%d", tag, static_cast<unsigned>(action),
+                       sent ? 1 : 0);
+            astia::log::flush();
+            drain_rx(30000);
+
+            return log_phy(tag);
+        };
+
+        log_phy("initial");
+
+        {
+            u8 te[36]{};
+
+            te[0]  = 0;    // id_and_color: MAC 0, color 0
+            te[4]  = 1;    // FW_CTXT_ACTION_ADD
+            te[8]  = 0;    // TE_BSS_STA_AGGRESSIVE_ASSOC
+            te[16] = 100;  // max_delay (TU)
+            te[24] = 1;    // interval
+            te[28] = 0x00; // duration = 0x1000 TU
+            te[29] = 0x10;
+            te[32] = 1;    // repeat
+            te[33] = 0;    // max_frags = TE_V2_FRAG_NONE
+            te[34] = 0x03; // policy low: host start|end
+            te[35] = 0x08; // policy high: start immediately
+
+            const bool te_sent =
+                send_mvm_command(0x29, 0x0, span<const u8>(te, sizeof te));
+            logs::info("time event add sent=%d int=%x", te_sent ? 1 : 0,
+                       static_cast<unsigned>(_link.read(csr_int)));
+            astia::log::flush();
+            drain_rx(30000);
+            log_phy("te-add");
+        }
+
+        phy_state state = tune(2, "modify");
+
+        if (!state.ok) {
+            if (state.active_id != 0) {
+                u8 bind[24]{};
+
+                bind[4] = 3; // REMOVE
+                for (usz index = 8; index < 20; ++index)
+                    bind[index] = 0xff;
+                (void) send_mvm_command(0x2b, 0x0, span<const u8>(bind, sizeof bind));
+
+                (void) tune(3, "remove");
+                (void) tune(1, "add");
+
+                for (usz index = 8; index < 20; ++index)
+                    bind[index] = 0xff;
+                bind[4]  = 1; // ADD
+                bind[8]  = 0;
+                bind[9]  = 0;
+                bind[10] = 0;
+                bind[11] = 0;
+
+                const bool rebound =
+                    send_mvm_command(0x2b, 0x0, span<const u8>(bind, sizeof bind));
+                logs::info("phy rebind=%d int=%x", rebound ? 1 : 0,
+                           static_cast<unsigned>(_link.read(csr_int)));
+                astia::log::flush();
+            }
+
+            state = log_phy("post-fallback");
+        }
+
+        logs::info("connect: tuned band=%u channel=%u", static_cast<unsigned>(band),
+                   static_cast<unsigned>(channel));
+        astia::log::flush();
+
+        // Experimental: reprogram queue 1's SCD state exactly like
+        // tx_queue::start does for the command queue.
+
+        {
+            u8 ctx[sizeof mac_ctx_capture_2];
+
+            for (usz index = 0; index < sizeof mac_ctx_capture_2; ++index)
+                ctx[index] = mac_ctx_capture_2[index];
+
+            ctx[0x34] = 0x47; // ACCEPT_GRP | IN_BEACON | IN_CONTROL_AND_MGMT | IN_PROMISC
+            for (usz index = 0; index < 6; ++index)
+                ctx[0x18 + index] = target->bssid[index];
+
+            const bool ctx_sent =
+                send_mvm_command(0x28, 0x0, span<const u8>(ctx, sizeof ctx));
+            logs::info("connect: mac ctx update sent=%d filter=%x int=%x",
+                       ctx_sent ? 1 : 0, static_cast<unsigned>(ctx[0x34]),
+                       static_cast<unsigned>(_link.read(csr_int)));
+            astia::log::flush();
+        }
+
+        // ADD_STA for the AP: sta_id 0, MAC context 0, station type LINK.
+        {
+            u8 add[48]{};
+
+            add[2] = 0xff; // tid_disable_tx
+            add[3] = 0xff;
+            for (usz index = 0; index < 6; ++index)
+                add[8 + index] = target->bssid[index];
+            add[16] = 0;    // sta_id
+            add[17] = 0;    // modify_mask: add
+            add[24] = 0x00; // station_flags_msk = 0x3c020000
+            add[25] = 0x00;
+            add[26] = 0x02;
+            add[27] = 0x3c;
+            add[35] = 0; // station_type IWL_STA_LINK
+            add[40] = 0; // tfd_queue_msk = 0
+            add[41] = 0;
+            add[42] = 0;
+            add[43] = 0;
+
+            const bool sent =
+                send_mvm_command(0x18, 0x0, span<const u8>(add, sizeof add));
+            logs::info("connect: add ap sta sent=%d int=%x", sent ? 1 : 0,
+                       static_cast<unsigned>(_link.read(csr_int)));
+            astia::log::flush();
+        }
+
+        // Allocate DQA management queue 5 to station 0, FIFO 3 (VO).
+        if (_link.grab_nic_access()) {
+            _link.write(hbus_targ_wrptr, 5u << 8);
+            _link.release_nic_access();
+        }
+
+        {
+            u8 scd[12]{};
+
+            const bool started = _tx.start_aux(8, false, 3, 0x40);
+            build_scd_queue_cfg_cmd(0, 0, 8, 5, 1, 0, 3, 0x40, 0, scd);
+
+            const bool sent =
+                send_mvm_command(0x1d, 0x0, span<const u8>(scd, sizeof scd));
+            logs::info("connect: scd q5 started=%d sent=%d int=%x",
+                       started ? 1 : 0, sent ? 1 : 0,
+                       static_cast<unsigned>(_link.read(csr_int)));
+            astia::log::flush();
+        }
+
+        // Update the AP station with the allocated queue mask BIT(5).
+        {
+            u8 add[48]{};
+
+            add[0] = 1;    // STA_MODE_MODIFY
+            add[2] = 0xff; // tid_disable_tx
+            add[3] = 0xff;
+            for (usz index = 0; index < 6; ++index)
+                add[8 + index] = target->bssid[index];
+            add[16] = 0;    // sta_id
+            add[17] = 0x80; // STA_MODIFY_QUEUES
+            add[26] = 0x02; // station_flags_msk = 0x3c020000
+            add[27] = 0x3c;
+            add[35] = 0;    // station_type IWL_STA_LINK
+            add[40] = 0x20; // tfd_queue_msk = BIT(5)
+            add[41] = 0;
+            add[42] = 0;
+            add[43] = 0;
+
+            const bool sent =
+                send_mvm_command(0x18, 0x0, span<const u8>(add, sizeof add));
+            logs::info("connect: ap sta queue update sent=%d int=%x", sent ? 1 : 0,
+                       static_cast<unsigned>(_link.read(csr_int)));
+            astia::log::flush();
+        }
+
+        if (_link.grab_nic_access()) {
+            _link.write_prph(scd_en_ctrl, _link.read_prph(scd_en_ctrl) | (1u << 5));
+            _link.write(hbus_targ_wrptr, 5u << 8);
+            _link.release_nic_access();
+        }
+
+        if (!send_auth_frame(*target)) {
+            logs::info("connect: auth send failed");
+            astia::log::flush();
+
+            return false;
+        }
+
+        const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                               _rx_scratch.pages() * astia::mm::heap::page_bytes);
+        rx_packet      pkt;
+        bool           replied     = false;
+        u32            auth_status = 0xffff;
+
+        for (u32 waited = 0; waited < 4200000 && !replied; waited += 2000) {
+            if (waited != 0 && (waited % 700000) == 0) {
+                logs::info("connect: resend auth at=%u", static_cast<unsigned>(waited));
+                astia::log::flush();
+                (void) send_auth_frame(*target);
+            }
+
+            while (_rx.next_frame(scratch, pkt)) {
+                if (pkt.cmd == 0xc1 && pkt.group == 0x0 && pkt.payload_length >= 28) {
+                    const u8* frame = pkt.payload + 4;
+                    usz       flen  = static_cast<usz>(pkt.payload[0]) |
+                               static_cast<usz>(pkt.payload[1]) << 8;
+
+                    if (flen > pkt.payload_length - 4)
+                        flen = pkt.payload_length - 4;
+
+                    bool auth_from_target = true;
+                    for (usz index = 0; index < 6; ++index) {
+                        if (frame[10 + index] != target->bssid[index])
+                            auth_from_target = false;
+                    }
+
+                    if (flen >= 24 && (frame[0] & 0xfc) == 0xb0 &&
+                        auth_from_target) {
+                        const u32 status = flen >= 30 ? (static_cast<u32>(frame[28]) |
+                                                         static_cast<u32>(frame[29]) << 8)
+                                                      : 0xffff;
+
+                        logs::info("connect: auth reply fc=%x status=%x",
+                                   static_cast<unsigned>(frame[0]),
+                                   static_cast<unsigned>(status));
+                        auth_status = status;
+                        replied     = true;
+                        break;
+                    }
+                }
+                else if (pkt.cmd != 0xc0) {
+                    log_notification(pkt);
+                }
+            }
+
+            _link.delay(2000);
+        }
+
+        logs::info("connect: auth replied=%d status=%x", replied ? 1 : 0,
+                   static_cast<unsigned>(auth_status));
+        astia::log::flush();
+
+        if (!replied || auth_status != 0) {
+            logs::info("connect: authentication failed");
+            astia::log::flush();
+
+            return false;
+        }
+
+        if (!send_assoc_frame(*target)) {
+            logs::info("connect: assoc send failed");
+            astia::log::flush();
+
+            return false;
+        }
+
+        bool assoc_done   = false;
+        u32  assoc_status = 0xffff;
+        u32  assoc_id     = 0;
+
+        for (u32 waited = 0; waited < 4200000 && !assoc_done; waited += 2000) {
+            if (waited != 0 && (waited % 700000) == 0) {
+                logs::info("connect: resend assoc at=%u", static_cast<unsigned>(waited));
+                astia::log::flush();
+                (void) send_assoc_frame(*target);
+            }
+
+            while (_rx.next_frame(scratch, pkt)) {
+                if (pkt.cmd == 0xc1 && pkt.group == 0x0 && pkt.payload_length >= 28) {
+                    const u8* frame = pkt.payload + 4;
+                    usz       flen  = static_cast<usz>(pkt.payload[0]) |
+                               static_cast<usz>(pkt.payload[1]) << 8;
+
+                    if (flen > pkt.payload_length - 4)
+                        flen = pkt.payload_length - 4;
+
+                    bool assoc_from_target = true;
+                    for (usz index = 0; index < 6; ++index) {
+                        if (frame[10 + index] != target->bssid[index])
+                            assoc_from_target = false;
+                    }
+
+                    if (flen >= 24 && (frame[0] & 0xfc) == 0x10 &&
+                        assoc_from_target) {
+                        assoc_status =
+                            flen >= 28 ? (static_cast<u32>(frame[26]) |
+                                          static_cast<u32>(frame[27]) << 8)
+                                       : 0xffff;
+                        assoc_id = flen >= 30
+                                       ? ((static_cast<u32>(frame[28]) |
+                                           static_cast<u32>(frame[29]) << 8) &
+                                          0x3fff)
+                                       : 0;
+                        logs::info("connect: assoc reply fc=%x status=%x aid=%x len=%u",
+                                   static_cast<unsigned>(frame[0]),
+                                   static_cast<unsigned>(assoc_status),
+                                   static_cast<unsigned>(assoc_id),
+                                   static_cast<unsigned>(flen));
+                        astia::log::flush();
+                        assoc_done = true;
+                        break;
+                    }
+                }
+                else if (pkt.cmd != 0xc1 && pkt.cmd != 0xc0) {
+                    log_notification(pkt);
+                }
+            }
+
+            _link.delay(2000);
+        }
+
+        logs::info("connect: assoc done=%d status=%x aid=%x", assoc_done ? 1 : 0,
+                   static_cast<unsigned>(assoc_status), static_cast<unsigned>(assoc_id));
+        astia::log::flush();
+
+        if (!assoc_done || assoc_status != 0) {
+            logs::info("connect: association failed");
+            astia::log::flush();
+
+            return false;
+        }
+
+        _current    = *target;
+        _associated = true;
+
+        // Update the MAC context to the associated state: is_assoc = 1,
+        // DTIM/beacon interval, listen interval and association ID.
+        {
+            u8 ctx[sizeof mac_ctx_capture_2];
+
+            for (usz index = 0; index < sizeof mac_ctx_capture_2; ++index)
+                ctx[index] = mac_ctx_capture_2[index];
+
+            ctx[0x04] = 2; // MODIFY
+            ctx[0x34] = 0x47; // keep data/mgmt RX open through the handshake
+            for (usz index = 0; index < 6; ++index)
+                ctx[0x18 + index] = target->bssid[index];
+
+            const u32 bi     = 100;
+            const u32 dtim   = bi;
+            const u32 listen = 10;
+
+            const auto put = [&](usz offset, u32 value) {
+                ctx[offset]     = static_cast<u8>(value);
+                ctx[offset + 1] = static_cast<u8>(value >> 8);
+                ctx[offset + 2] = static_cast<u8>(value >> 16);
+                ctx[offset + 3] = static_cast<u8>(value >> 24);
+            };
+
+            // iwl_mac_data_sta starts at offset 0x64.
+            put(0x64, 1);          // is_assoc
+            put(0x74, bi);         // beacon interval (TU)
+            put(0x7c, dtim);       // DTIM interval (TU)
+            put(0x84, listen);     // listen interval
+            put(0x88, assoc_id);   // association ID
+
+            u32 status = 0;
+            const bool ctx_sent = send_mvm_command(
+                0x28, 0x0, span<const u8>(ctx, sizeof ctx), &status);
+            logs::info("connect: assoc mac ctx sent=%d st=%x", ctx_sent ? 1 : 0,
+                       static_cast<unsigned>(status));
+            astia::log::flush();
+
+            if (!ctx_sent) {
+                logs::info("connect: assoc mac context failed");
+                astia::log::flush();
+
+                return false;
+            }
+        }
+
+        // Update the AP station with the association ID (ADD_STA_MODIFY).
+        {
+            u8 add[48]{};
+
+            add[0]  = 1;    // STA_MODE_MODIFY
+            add[2]  = 0xff; // tid_disable_tx
+            add[3]  = 0xff;
+            for (usz index = 0; index < 6; ++index)
+                add[8 + index] = target->bssid[index];
+            add[16] = 0;    // sta_id
+            add[17] = 0;    // modify_mask
+            add[26] = 0x02; // station_flags_msk
+            add[27] = 0x3c;
+            add[35] = 0;    // station_type IWL_STA_LINK
+            add[36] = static_cast<u8>(assoc_id);
+            add[37] = static_cast<u8>(assoc_id >> 8);
+
+            u32 status = 0;
+            const bool sent = send_mvm_command(
+                0x18, 0x0, span<const u8>(add, sizeof add), &status);
+            logs::info("connect: assoc sta sent=%d aid=%x st=%x",
+                       sent ? 1 : 0, static_cast<unsigned>(assoc_id),
+                       static_cast<unsigned>(status));
+            astia::log::flush();
+
+            if (!sent || (status & 0xff) != 1) {
+                logs::info("connect: assoc station update failed");
+                astia::log::flush();
+
+                return false;
+            }
+        }
+
+        // Reconfigure the BSS client queue 5 for non-QoS station data:
+        // disable the management TID owner first, then enable it for TID 0.
+        {
+            u8 scd[12]{};
+
+            build_scd_queue_cfg_cmd(0, 0, 8, 5, 0, 0, 3, 0, 0, scd);
+
+            u32 status = 0;
+            bool sent = send_mvm_command(
+                0x1d, 0x0, span<const u8>(scd, sizeof scd), &status);
+            (void) _tx.stop_aux();
+            logs::info("connect: data scd disable sent=%d st=%x", sent ? 1 : 0,
+                       static_cast<unsigned>(status));
+            astia::log::flush();
+
+            const bool started = _tx.start_aux(0, false, 3, 0x40);
+            build_scd_queue_cfg_cmd(0, 0, 0, 5, 1, 0, 3, 0x40, 0, scd);
+
+            status = 0;
+            sent = send_mvm_command(
+                0x1d, 0x0, span<const u8>(scd, sizeof scd), &status);
+            logs::info("connect: data scd q5 started=%d sent=%d st=%x",
+                       started ? 1 : 0, sent ? 1 : 0,
+                       static_cast<unsigned>(status));
+            astia::log::flush();
+
+            if (!started || !sent) {
+                logs::info("connect: data queue config failed");
+                dump_error_table("connect-fail", 0x811a94);
+                astia::log::flush();
+
+                return false;
+            }
+        }
+
+        _connected = true;
+
+        logs::info("connect: associated aid=%x cipher=%u", static_cast<unsigned>(assoc_id),
+                   static_cast<unsigned>(target->cipher));
+        astia::log::flush();
+
+        if (target->cipher == 0) {
+            logs::info("connect: open network connected");
+            astia::log::flush();
+
+            return true;
+        }
+
+        // The AP starts the WPA2 handshake after association.  Deliver the
+        // first EAPOL frame to the supplicant; later frames are delivered
+        // from send_eapol_frame().
+        u8   eapol_frame[ASTIA_WIFI_EAPOL_MAX]{};
+        usz  eapol_length = 0;
+        bool have_eapol   = pop_eapol(eapol_frame, eapol_length);
+
+        if (!have_eapol)
+            have_eapol = wait_eapol(2000000, eapol_frame, eapol_length);
+
+        if (have_eapol) {
+            logs::info("connect: initial eapol len=%u", static_cast<unsigned>(eapol_length));
+            astia::log::flush();
+            emit_eapol_event(eapol_frame, eapol_length);
+        }
+        else {
+            logs::info("connect: no initial eapol received");
+            astia::log::flush();
+        }
+
+        return true;
+    }
+
+    bool driver::disconnect_station() {
+        _associated  = false;
+        _connected   = false;
+        _eapol_head  = 0;
+        _eapol_count = 0;
+
+        return true;
+    }
+
+    u32 driver::device_index() const {
+        for (usz index = 0; index < astia::wifi::device_count(); ++index) {
+            if (astia::wifi::device_at(index) == &_radio)
+                return static_cast<u32>(index);
+        }
+
+        return 0;
+    }
+
+    bool driver::extract_eapol(const rx_packet& packet, u8* out, usz& length) const {
+        if (out == nullptr || packet.cmd != 0xc1 || packet.group != 0x0 ||
+            packet.payload_length < 4 + 24 + 8 + 4)
+            return false;
+
+        const u8* payload = packet.payload;
+        const usz flen    = static_cast<usz>(payload[0]) |
+                         static_cast<usz>(payload[1]) << 8;
+
+        if (flen < 24 || flen + 4 > packet.payload_length)
+            return false;
+
+        const u8* frame = payload + 4;
+
+        // Data frame (not management/control), addressed to us from the AP.
+        if ((frame[0] & 0x0c) != 0x08)
+            return false;
+
+        for (usz index = 0; index < 6; ++index) {
+            if (frame[4 + index] != _mac[index] ||
+                frame[10 + index] != _current.bssid[index])
+                return false;
+        }
+
+        if ((frame[1] & 0x40) != 0)
+            return false; // protected frame, not plaintext EAPOL
+
+        usz hdr_len = 24;
+
+        if ((frame[0] & 0x80) != 0) {
+            hdr_len += 2; // QoS control
+
+            if ((frame[1] & 0x80) != 0)
+                hdr_len += 4; // HT control
+        }
+
+        if (flen < hdr_len + 8 + 4)
+            return false;
+
+        const u8* llc = frame + hdr_len;
+
+        if (llc[0] != 0xaa || llc[1] != 0xaa || llc[2] != 0x03 || llc[3] != 0x00 ||
+            llc[4] != 0x00 || llc[5] != 0x00 || llc[6] != 0x88 || llc[7] != 0x8e)
+            return false;
+
+        const usz eapol_len = flen - hdr_len - 8;
+
+        if (eapol_len == 0 || eapol_len > ASTIA_WIFI_EAPOL_MAX)
+            return false;
+
+        for (usz index = 0; index < eapol_len; ++index)
+            out[index] = llc[8 + index];
+
+        length = eapol_len;
+
+        return true;
+    }
+
+    void driver::capture_eapol(const rx_packet& packet) {
+        if (_eapol_count >= 4)
+            return;
+
+        u8  frame[ASTIA_WIFI_EAPOL_MAX]{};
+        usz length = 0;
+
+        if (!extract_eapol(packet, frame, length))
+            return;
+
+        const u8 slot = static_cast<u8>((_eapol_head + _eapol_count) % 4);
+
+        for (usz index = 0; index < length; ++index)
+            _eapol_frames[slot][index] = frame[index];
+
+        _eapol_sizes[slot] = static_cast<u16>(length);
+        ++_eapol_count;
+    }
+
+    bool driver::pop_eapol(u8* out, usz& length) {
+        if (_eapol_count == 0 || out == nullptr)
+            return false;
+
+        const u8 slot = _eapol_head;
+        const usz size = _eapol_sizes[slot];
+
+        for (usz index = 0; index < size; ++index)
+            out[index] = _eapol_frames[slot][index];
+
+        length       = size;
+        _eapol_head  = static_cast<u8>((_eapol_head + 1) % 4);
+        --_eapol_count;
+
+        return true;
+    }
+
+    bool driver::wait_eapol(u32 microseconds, u8* out, usz& length) {
+        if (out == nullptr)
+            return false;
+
+        const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                               _rx_scratch.pages() * astia::mm::heap::page_bytes);
+        rx_packet      packet;
+
+        for (u32 waited = 0; waited < microseconds; waited += 2000) {
+            if (pop_eapol(out, length))
+                return true;
+
+            while (_rx.next_frame(scratch, packet)) {
+                if (packet.cmd == 0xc1 && extract_eapol(packet, out, length))
+                    return true;
+            }
+
+            _link.delay(2000);
+        }
+
         return false;
+    }
+
+    void driver::emit_eapol_event(const u8* frame, usz length) {
+        if (frame == nullptr || length == 0 || length > ASTIA_WIFI_EAPOL_MAX)
+            return;
+
+        astia_wifi_eapol message{};
+
+        message.index  = device_index();
+        message.length = static_cast<u16>(length);
+
+        for (usz index = 0; index < 6; ++index)
+            message.address[index] = _mac[index];
+
+        for (usz index = 0; index < length; ++index)
+            message.frame[index] = frame[index];
+
+        const bool delivered =
+            astia::net::broadcast_netlink_event(ASTIA_NL_WIFI_EAPOL, &message);
+
+        logs::info("eapol event index=%u len=%u delivered=%d type=%u",
+                   static_cast<unsigned>(message.index),
+                   static_cast<unsigned>(length), delivered ? 1 : 0,
+                   static_cast<unsigned>(length > 1 ? frame[1] : 0));
+        astia::log::flush();
+    }
+
+    bool driver::install_key(u8 kind, const u8* key, usz length) {
+        if (!_associated || key == nullptr || length != 16 ||
+            (kind != ASTIA_WIFI_KEY_PAIRWISE && kind != ASTIA_WIFI_KEY_GROUP))
+            return false;
+
+        // ADD_STA_KEY v1 (64 bytes): the 8265-36 firmware does not advertise
+        // IWL_UCODE_TLV_API_TKIP_MIC_KEYS, so Linux sends API version 1.
+        u8 cmd[64]{};
+
+        cmd[0] = 0; // sta_id: AP station
+
+        const bool group = kind == ASTIA_WIFI_KEY_GROUP;
+
+        cmd[1] = group ? 1 : 0; // key_offset
+
+        u16 flags = static_cast<u16>(0x0002 | 0x0008); // CCM | WEP_KEY_MAP
+
+        if (group) {
+            flags |= static_cast<u16>(1u << 8);      // key index 1
+            flags |= static_cast<u16>(1u << 14);     // multicast
+        }
+
+        cmd[2] = static_cast<u8>(flags);
+        cmd[3] = static_cast<u8>(flags >> 8);
+
+        for (usz index = 0; index < length; ++index)
+            cmd[4 + index] = key[index];
+
+        u32 status = 0;
+        const bool sent = send_mvm_command(
+            0x17, 0x0, span<const u8>(cmd, sizeof cmd), &status);
+
+        logs::info("key install kind=%u len=%u sent=%d st=%x",
+                   static_cast<unsigned>(kind), static_cast<unsigned>(length),
+                   sent ? 1 : 0, static_cast<unsigned>(status));
+        astia::log::flush();
+
+        return sent && (status & 0xff) == 1;
+    }
+
+    bool driver::send_eapol_frame(const u8* frame, usz length) {
+        if (!_associated || frame == nullptr || length == 0 ||
+            length > ASTIA_WIFI_EAPOL_MAX)
+            return false;
+
+        u8 data_frame[24 + 8 + ASTIA_WIFI_EAPOL_MAX]{};
+
+        data_frame[0] = 0x08; // data
+        data_frame[1] = 0x01; // ToDS
+
+        for (usz index = 0; index < 6; ++index) {
+            data_frame[4 + index]  = _current.bssid[index];
+            data_frame[10 + index] = _mac[index];
+            data_frame[16 + index] = _current.bssid[index];
+        }
+
+        static constexpr u8 llc[8] = {0xaa, 0xaa, 0x03, 0x00,
+                                      0x00, 0x00, 0x88, 0x8e};
+
+        for (usz index = 0; index < sizeof llc; ++index)
+            data_frame[24 + index] = llc[index];
+
+        for (usz index = 0; index < length; ++index)
+            data_frame[32 + index] = frame[index];
+
+        const u32 rate = _current.channel > 14 ? 0x400du : 0x420au;
+
+        if (!_tx.send_frame(
+                span<const u8>(data_frame, 24 + 8 + length), 0, rate))
+            return false;
+
+        // Only EAPOL-Key message 2 (non-secure) expects message 3 back.
+        bool expects_reply = false;
+
+        if (length >= 7 && frame[1] == 3) {
+            const u16 key_info =
+                static_cast<u16>(frame[5]) << 8 | static_cast<u16>(frame[6]);
+
+            expects_reply = (key_info & 0x0200) == 0;
+        }
+
+        logs::info("eapol send len=%u expect=%d",
+                   static_cast<unsigned>(length), expects_reply ? 1 : 0);
+        astia::log::flush();
+
+        if (expects_reply) {
+            u8  reply[ASTIA_WIFI_EAPOL_MAX]{};
+            usz reply_length = 0;
+
+            if (wait_eapol(1500000, reply, reply_length)) {
+                logs::info("eapol reply len=%u", static_cast<unsigned>(reply_length));
+                astia::log::flush();
+                emit_eapol_event(reply, reply_length);
+            }
+            else {
+                logs::info("eapol reply timeout");
+                astia::log::flush();
+            }
+        }
+
+        return true;
+    }
+
+    bool driver::send_phy_context(u8 action, u8 band, u8 channel) {
+        u8 payload[36]{};
+
+        payload[4]    = action;
+        payload[0x10] = band;
+        payload[0x11] = channel;
+        payload[0x12] = 0; // IWL_PHY_CHANNEL_MODE20
+        payload[0x13] = 0; // ctrl pos
+
+        const u32 txchain = 3;
+        const u32 rxchain = (3u << 1) | (2u << 10) | (2u << 12);
+
+        payload[0x14] = static_cast<u8>(txchain);
+        payload[0x18] = static_cast<u8>(rxchain);
+        payload[0x19] = static_cast<u8>(rxchain >> 8);
+
+        return send_mvm_command(0x08, 0x0, span<const u8>(payload, sizeof payload));
+    }
+
+    bool driver::send_auth_frame(const scan_bss& target) {
+        u8 frame[30]{};
+
+        frame[0] = 0xb0; // authentication (open system)
+        frame[1] = 0x00;
+
+        for (usz index = 0; index < 6; ++index) {
+            frame[4 + index]  = target.bssid[index];
+            frame[10 + index] = _mac[index];
+            frame[16 + index] = target.bssid[index];
+        }
+
+        // Body: auth algorithm 0 (open), transaction 1, status 0.
+        frame[24] = 0x00;
+        frame[25] = 0x00;
+        frame[26] = 0x01;
+        frame[27] = 0x00;
+        frame[28] = 0x00;
+        frame[29] = 0x00;
+
+        // Old (v1) rate format, antenna A: 2.4 GHz CCK 1 Mbps, 5 GHz OFDM
+        // 6 Mbps (CCK is not valid above 2.4 GHz).
+        const u32 rate = target.channel > 14 ? 0x400du : 0x420au;
+
+        return _tx.send_mgmt(span<const u8>(frame, sizeof frame), 0, rate);
+    }
+
+    bool driver::send_assoc_frame(const scan_bss& target) {
+        u8 frame[128]{};
+        usz pos = 0;
+
+        frame[0] = 0x00; // association request
+        frame[1] = 0x00;
+
+        for (usz index = 0; index < 6; ++index) {
+            frame[4 + index]  = target.bssid[index];
+            frame[10 + index] = _mac[index];
+            frame[16 + index] = target.bssid[index];
+        }
+
+        pos = 24;
+
+        const u16 capability = static_cast<u16>(0x0401 | (target.cipher != 0 ? 0x0010 : 0));
+
+        frame[pos++] = static_cast<u8>(capability);
+        frame[pos++] = static_cast<u8>(capability >> 8);
+        frame[pos++] = 10; // listen interval
+        frame[pos++] = 0;
+
+        frame[pos++] = 0; // SSID
+        frame[pos++] = target.ssid_length;
+
+        for (usz index = 0; index < target.ssid_length; ++index)
+            frame[pos++] = target.ssid[index];
+
+        static constexpr u8 rates_24[] = {0x82, 0x84, 0x8b, 0x96,
+                                          0x0c, 0x12, 0x18, 0x24};
+        static constexpr u8 rates_5[]  = {0x8c, 0x12, 0x98, 0x24,
+                                          0xb0, 0x48, 0x60, 0x6c};
+
+        frame[pos++] = 1; // supported rates
+        frame[pos++] = 8;
+
+        if (target.channel > 14) {
+            for (usz index = 0; index < 8; ++index)
+                frame[pos++] = rates_5[index];
+        }
+        else {
+            for (usz index = 0; index < 8; ++index)
+                frame[pos++] = rates_24[index];
+
+            frame[pos++] = 50; // extended supported rates
+            frame[pos++] = 4;
+            frame[pos++] = 0x30;
+            frame[pos++] = 0x48;
+            frame[pos++] = 0x60;
+            frame[pos++] = 0x6c;
+        }
+
+        if (target.cipher != 0) {
+            static constexpr u8 rsn_ccmp_psk[] = {
+                0x30, 20, 1, 0, 0x00, 0x0f, 0xac, 0x04, 1, 0,
+                0x00, 0x0f, 0xac, 0x04, 1, 0,
+                0x00, 0x0f, 0xac, 0x02, 0, 0,
+            };
+
+            for (usz index = 0; index < sizeof rsn_ccmp_psk; ++index)
+                frame[pos++] = rsn_ccmp_psk[index];
+        }
+
+        const u32 rate = target.channel > 14 ? 0x400du : 0x420au;
+
+        return _tx.send_mgmt(span<const u8>(frame, pos), 0, rate);
     }
 
     bool driver::run_scan() {
         // Results accumulate across scans (deduped by BSSID) so repeated
         // scans cover APs missed by the short per-channel dwell.
-        u8 scan_cfg_payload[160];
-        usz cfg_length = 0;
+        u8                     scan_cfg_payload[160];
+        usz                    cfg_length = 0;
         const mvm_command_desc scan_cfg{0x0c, 0x1, "SCAN_CFG"};
 
         if (!mvm_step_payload(scan_cfg, scan_cfg_payload, sizeof scan_cfg_payload,
                               cfg_length, nullptr, nullptr))
             return false;
 
-        if (!send_mvm_command(0x0c, 0x1,
-                              span<const u8>(scan_cfg_payload, cfg_length)))
+        if (!send_mvm_command(0x0c, 0x1, span<const u8>(scan_cfg_payload, cfg_length)))
             return false;
 
         // The capture holds the complete hcmd array; the driver adds the
-        // header itself, so send only the payload after it.
+        // header itself, so send only the payload after it.  The GT capture
+        // was a passive scan (general_flags bit 3) with adaptive dwell, which
+        // with 10 TU active dwell misses most beacons; make it active and give
+        // active dwell more time.
         constexpr usz scan_header_bytes = 8;
+        u8            scan_request[sizeof gt_scan::request]{};
+
+        for (usz index = 0; index < sizeof gt_scan::request; ++index)
+            scan_request[index] = gt_scan::request[index];
+
+        // Payload offsets (after the 8-byte host command header):
+        //   p12 general_flags: clear PASSIVE (BIT(3))
+        //   p16 active_dwell:  10 -> 30
+        //   p44 channel_flags: clear EBS flags (0x07 -> 0x00)
+        scan_request[scan_header_bytes + 12] =
+            static_cast<u8>(scan_request[scan_header_bytes + 12] & ~u8{0x08});
+        scan_request[scan_header_bytes + 13] = 0; // clear ADAPTIVE_DWELL
+        scan_request[scan_header_bytes + 16] = 30;
+        scan_request[scan_header_bytes + 44] = 0;
 
         if (!_tx.send(0x0d, 0x1,
-                      span<const u8>(gt_scan::request + scan_header_bytes,
-                                     sizeof gt_scan::request - scan_header_bytes)))
+                      span<const u8>(scan_request + scan_header_bytes,
+                                     sizeof scan_request - scan_header_bytes)))
             return false;
 
         const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
                                _rx_scratch.pages() * astia::mm::heap::page_bytes);
-        rx_packet pkt;
-        bool accepted = false;
-        bool complete = false;
+        rx_packet      pkt;
+        bool           accepted = false;
+        bool           complete = false;
 
         for (u32 waited = 0; waited < 8000000 && !complete; waited += 2000) {
             while (_rx.next_frame(scratch, pkt)) {
@@ -288,22 +1304,19 @@ namespace astia::intel8265 {
             for (usz byte = 0; byte < scan_ssid_max; ++byte)
                 words[byte / 4] |= static_cast<u32>(bss.ssid[byte]) << ((byte % 4) * 8);
 
-            logs::info("scan bss %u len=%u %x %x %x %x %x %x %x %x ch=%u sec=%u "
-                       "bssid=%x:%x:%x:%x:%x:%x",
-                       static_cast<unsigned>(index),
-                       static_cast<unsigned>(bss.ssid_length),
-                       static_cast<unsigned>(words[0]), static_cast<unsigned>(words[1]),
-                       static_cast<unsigned>(words[2]), static_cast<unsigned>(words[3]),
-                       static_cast<unsigned>(words[4]), static_cast<unsigned>(words[5]),
-                       static_cast<unsigned>(words[6]), static_cast<unsigned>(words[7]),
-                       static_cast<unsigned>(bss.channel),
-                       static_cast<unsigned>(bss.cipher),
-                       static_cast<unsigned>(bss.bssid[0]),
-                       static_cast<unsigned>(bss.bssid[1]),
-                       static_cast<unsigned>(bss.bssid[2]),
-                       static_cast<unsigned>(bss.bssid[3]),
-                       static_cast<unsigned>(bss.bssid[4]),
-                       static_cast<unsigned>(bss.bssid[5]));
+            logs::info(
+                "scan bss %u len=%u %x %x %x %x %x %x %x %x ch=%u sec=%u akm=%u "
+                "bssid=%x:%x:%x:%x:%x:%x",
+                static_cast<unsigned>(index), static_cast<unsigned>(bss.ssid_length),
+                static_cast<unsigned>(words[0]), static_cast<unsigned>(words[1]),
+                static_cast<unsigned>(words[2]), static_cast<unsigned>(words[3]),
+                static_cast<unsigned>(words[4]), static_cast<unsigned>(words[5]),
+                static_cast<unsigned>(words[6]), static_cast<unsigned>(words[7]),
+                static_cast<unsigned>(bss.channel), static_cast<unsigned>(bss.cipher),
+                static_cast<unsigned>(bss.akm),
+                static_cast<unsigned>(bss.bssid[0]), static_cast<unsigned>(bss.bssid[1]),
+                static_cast<unsigned>(bss.bssid[2]), static_cast<unsigned>(bss.bssid[3]),
+                static_cast<unsigned>(bss.bssid[4]), static_cast<unsigned>(bss.bssid[5]));
         }
 
         astia::log::flush();
@@ -1375,6 +2388,13 @@ namespace astia::intel8265 {
             co_return -EIO;
         }
 
+        if (!_tx.init_aux()) {
+            logs::error("aux tx queue early start failed");
+            detach();
+
+            co_return -EIO;
+        }
+
         // The stop's D3hot cycle resets the SCD block; re-apply the
         // scheduler configuration exactly like the cold startup does after
         // keep-warm.  Missing this left the runtime unable to fetch.
@@ -1846,16 +2866,19 @@ namespace astia::intel8265 {
             // above; replay only what follows it.
             constexpr bool engine_skip_startup = true;
 
-            const auto is_startup_step = [](u8 cmd) {
-                return cmd == hcmd_tx_ant || cmd == hcmd_phy_cfg ||
-                       cmd == hcmd_paging_block || cmd == hcmd_shared_mem ||
-                       cmd == hcmd_sf_cfg || cmd == hcmd_phy_db ||
-                       cmd == hcmd_mcc_update;
+            const auto is_startup_step = [](const mvm_command_desc& step) {
+                // Match the group too: SHARED_MEM_CFG and DQA_ENABLE share
+                // command id 0x00 (groups 2 and 5).
+                return step.cmd == hcmd_tx_ant || step.cmd == hcmd_phy_cfg ||
+                       step.cmd == hcmd_paging_block ||
+                       (step.cmd == hcmd_shared_mem && step.group == group_shared_mem) ||
+                       step.cmd == hcmd_sf_cfg || step.cmd == hcmd_phy_db ||
+                       step.cmd == hcmd_mcc_update;
             };
 
             // Bisect the sequence: stop after this many processed steps.
             constexpr u32 engine_step_limit = 1000;
-            u32           stepped          = 0;
+            u32           stepped           = 0;
 
             while (const mvm_command_desc* step = engine.next()) {
                 usz length = 0;
@@ -1863,7 +2886,7 @@ namespace astia::intel8265 {
                 if (stepped >= engine_step_limit)
                     break;
 
-                if (engine_skip_startup && is_startup_step(step->cmd)) {
+                if (engine_skip_startup && is_startup_step(*step)) {
                     engine.skip();
 
                     continue;
@@ -1885,34 +2908,30 @@ namespace astia::intel8265 {
                     // EDCA parameters.
                     static usz capture_index = 0;
 
-                    const mac_ctx_capture& capture =
-                        mac_ctx_captures[capture_index];
+                    const mac_ctx_capture& capture = mac_ctx_captures[capture_index];
 
-                    if (capture_index + 1 < sizeof mac_ctx_captures /
-                                                   sizeof mac_ctx_captures[0])
+                    if (capture_index + 1 <
+                        sizeof mac_ctx_captures / sizeof mac_ctx_captures[0])
                         ++capture_index;
 
                     for (usz index = 0; index < capture.size; ++index)
                         mvm_command[index] = capture.data[index];
 
                     // Variant: widen the receive filter on the final
-                    // MODIFY context so foreign beacons pass
+                    // MODIFY context so auth responses pass unassociated
                     // (MAC_FILTER_IN_CONTROL_AND_MGMT on top of 0x44).
-                    constexpr bool widen_rx_filter = false;
+                    constexpr bool widen_rx_filter = true;
 
                     if (widen_rx_filter && capture_index == 2 && capture.size > 0x37) {
-                        // Monitor experiment: LISTENER mac type with
-                        // monitor filter flags (IN_PROMISC, control and
-                        // mgmt, accept group, in beacon, in crc32, in
-                        // probe request) so frames arrive unassociated.
-                        mvm_command[8]     = 2; // FW_MAC_TYPE_LISTENER
-                        mvm_command[0x34]  = 0x47;
-                        mvm_command[0x35]  = 0x18;
-                        mvm_command[0x36]  = 0x00;
-                        mvm_command[0x37]  = 0x00;
+                        mvm_command[0x34] = 0x46;
                     }
 
                     length = capture.size;
+                    logs::info("mvm mac ctx cap=%u action=%x filter=%x",
+                               static_cast<unsigned>(capture_index),
+                               static_cast<unsigned>(mvm_command[4]),
+                               static_cast<unsigned>(mvm_command[0x34]));
+                    astia::log::flush();
                 }
                 else if (step->cmd == hcmd_paging_block && step->group == 0x1) {
                     const bool paged = send_paging(parsed.runtime, parsed.paging_size);
@@ -1927,11 +2946,19 @@ namespace astia::intel8265 {
                 if (length == 0 &&
                     !mvm_step_payload(*step, mvm_command, sizeof mvm_command, length,
                                       &calibration, &phy_db_index)) {
-                    logs::info("mvm step %s (%x.%x) needs dynamic payload", step->name, static_cast<unsigned>(step->group), static_cast<unsigned>(step->cmd));
+                    logs::info("mvm step %s (%x.%x) needs dynamic payload", step->name,
+                               static_cast<unsigned>(step->group),
+                               static_cast<unsigned>(step->cmd));
                     engine.skip();
 
                     continue;
                 }
+
+                logs::info("mvm step %s cmd=%x group=%x len=%u", step->name,
+                           static_cast<unsigned>(step->cmd),
+                           static_cast<unsigned>(step->group),
+                           static_cast<unsigned>(length));
+                astia::log::flush();
 
                 if (!send_mvm_command(step->cmd, step->group,
                                       span<const u8>(mvm_command, length))) {
@@ -2112,10 +3139,17 @@ namespace astia::intel8265 {
             const astia::u8* a = reinterpret_cast<const astia::u8*>(&mac0);
             const astia::u8* b = reinterpret_cast<const astia::u8*>(&mac1);
 
-            logs::info("mac %x:%x:%x:%x:%x:%x", static_cast<unsigned>(a[3]),
-                       static_cast<unsigned>(a[2]), static_cast<unsigned>(a[1]),
-                       static_cast<unsigned>(a[0]), static_cast<unsigned>(b[1]),
-                       static_cast<unsigned>(b[0]));
+            _mac[0] = a[3];
+            _mac[1] = a[2];
+            _mac[2] = a[1];
+            _mac[3] = a[0];
+            _mac[4] = b[1];
+            _mac[5] = b[0];
+
+            logs::info("mac %x:%x:%x:%x:%x:%x", static_cast<unsigned>(_mac[0]),
+                       static_cast<unsigned>(_mac[1]), static_cast<unsigned>(_mac[2]),
+                       static_cast<unsigned>(_mac[3]), static_cast<unsigned>(_mac[4]),
+                       static_cast<unsigned>(_mac[5]));
             astia::log::flush();
         }
 
@@ -2873,7 +3907,8 @@ namespace astia::intel8265 {
         return true;
     }
 
-    bool driver::send_mvm_command(u8 cmd, u8 group, span<const u8> payload) {
+    bool driver::send_mvm_command(u8 cmd, u8 group, span<const u8> payload,
+                                  u32* status) {
         if (!_tx.send(cmd, group, payload)) {
             return false;
         }
@@ -2896,16 +3931,21 @@ namespace astia::intel8265 {
                     data[index / 4] |= static_cast<u32>(response.payload[index])
                                       << ((index % 4) * 8);
 
-                logs::info("mvm rx cmd=%x group=%x len=%u data=%x %x %x %x %x %x",
-                           static_cast<unsigned>(response.cmd),
-                           static_cast<unsigned>(response.group),
-                           static_cast<unsigned>(response.length),
-                           static_cast<unsigned>(data[0]),
-                           static_cast<unsigned>(data[1]),
-                           static_cast<unsigned>(data[2]),
-                           static_cast<unsigned>(data[3]),
-                           static_cast<unsigned>(data[4]),
-                           static_cast<unsigned>(data[5]));
+                if (response.cmd == 0xc1 && response.group == 0)
+                    capture_eapol(response);
+
+                if (response.cmd != 0xc0 && response.cmd != 0xc1)
+                    logs::info(
+                        "mvm rx cmd=%x group=%x len=%u data=%x %x %x %x %x %x",
+                        static_cast<unsigned>(response.cmd),
+                        static_cast<unsigned>(response.group),
+                        static_cast<unsigned>(response.length),
+                        static_cast<unsigned>(data[0]),
+                        static_cast<unsigned>(data[1]),
+                        static_cast<unsigned>(data[2]),
+                        static_cast<unsigned>(data[3]),
+                        static_cast<unsigned>(data[4]),
+                        static_cast<unsigned>(data[5]));
 
                 if (response.cmd == cmd && response.group == group) {
                     if (cmd == hcmd_shared_mem && group == group_shared_mem &&
@@ -2921,6 +3961,19 @@ namespace astia::intel8265 {
                                    static_cast<unsigned>(_shared_mem.rxfifo_addr),
                                    static_cast<unsigned>(_shared_mem.txfifo_size[7]),
                                    static_cast<unsigned>(_shared_mem.txfifo_size[0]));
+
+                    if (status != nullptr) {
+                        u32 value = 0;
+
+                        if (response.payload_length >= 4) {
+                            value = static_cast<u32>(response.payload[0]) |
+                                    (static_cast<u32>(response.payload[1]) << 8) |
+                                    (static_cast<u32>(response.payload[2]) << 16) |
+                                    (static_cast<u32>(response.payload[3]) << 24);
+                        }
+
+                        *status = value;
+                    }
 
                     _tx.reclaim();
 

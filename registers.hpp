@@ -172,6 +172,7 @@ namespace astia::intel8265 {
     inline constexpr u32 scd_active         = 0xa02c14;
     inline constexpr u32 scd_aggr_sel       = 0xa02e48;
     inline constexpr u32 scd_en_ctrl        = 0xa02e54;
+    inline constexpr u32 scd_queue_chain_sel = 0xa02ce8;
 
     inline constexpr u32 scd_context_mem_lower_bound = 0x600;
     inline constexpr u32 scd_queue_stts_pos_txf      = 0;
@@ -227,6 +228,8 @@ namespace astia::intel8265 {
     inline constexpr u32 fh_mem_rssr_rx_status_reg         = 0x1c44;
     inline constexpr u32 fh_rssr_chnl0_rx_status_chnl_idle = 0x01000000;
     inline constexpr u32 fh_frame_size_mask                = 0x00003fff;
+    inline constexpr u32 fh_frame_invalid                  = 0x55550000;
+    inline constexpr u32 fh_frame_align                    = 64;
 
     // Legacy host commands used during INIT.
     inline constexpr u8  hcmd_nvm_access    = 0x88;

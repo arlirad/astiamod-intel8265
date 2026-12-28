@@ -14,7 +14,8 @@ namespace astia::intel8265 {
         u8  ssid_length = 0;
         u16 channel     = 0;
         i16 signal      = 0;
-        u8  cipher      = 0; // 0 = open, 1 = WPA2-PSK (RSN element)
+        u8  cipher      = 0; // 0 = open, 1 = RSN element present
+        u8  akm         = 0; // first RSN AKM selector (2 = PSK, 1 = 802.1X)
     };
 
     /// BSS table filled from beacon and probe response notifications.
