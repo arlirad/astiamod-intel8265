@@ -1339,3 +1339,22 @@
 - The GT hcmd trace re-capture (43 commands with full payloads) is the
   authoritative source for every dynamic interface payload; the raw page
   is in /tmp/gt-console.log on tymkgurl until the next cleanup.
+- Full interface-sequence run ends clean: post-engine error table all
+  zero, MAC f8:34:41:26:4a:58, radio published.  The whole captured
+  iwlwifi startup + interface sequence now executes on the 8265 from
+  Astia.  Next phase is the data path (real TX/RX frames, association,
+  keys, wpad glue).
+- Data-path assessment: radio (the wifi::device implementation) still
+  stubs scan/scan_results/connect/disconnect/connected.  The firmware
+  side is now ready for them (full startup + interface sequence run
+  clean), so these are the next implementation targets: scan via the
+  mvm scan command and its notifications, then association and keys,
+  then TX/RX data frames.
+- Scan: built a static nl80211 scan trigger, shipped it to GT on a vfat
+  disk, and captured stock iwlwifi's scan host command: cmd 0x0d group
+  1, wide header, 1684-byte payload (scan_gt.hpp).  Sent from Astia after
+  the completed interface sequence: the command is queued but produces
+  no notifications in 10 s, and the runtime error record shows id 0x71
+  (opaque; same r0 as the earlier PHY_CFG failure).  Next: identify which
+  scan fields the runtime validates (possibly a token/uid or channel
+  indices tied to its own state).

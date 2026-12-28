@@ -12,6 +12,7 @@
 #include "mvm.hpp"
 #include "nvm_gt.hpp"
 #include "phy_db_gt.hpp"
+#include "scan_gt.hpp"
 #include "registers.hpp"
 #include "rx.hpp"
 
@@ -1455,9 +1456,10 @@ namespace astia::intel8265 {
 
         log_scd_state("after mvm");
 
+
         // The engine can drive the captured interface sequence once the
         // hardware path is unblocked; it is dormant until then.
-        constexpr bool replay_with_engine = false;
+        constexpr bool replay_with_engine = true;
         if (replay_with_engine) {
             mvm_init_engine engine(mvm_interface_sequence());
 
@@ -1539,6 +1541,35 @@ namespace astia::intel8265 {
             astia::log::flush();
 
             dump_error_table("post-engine", runtime_alive.error_event_table);
+        }
+
+        // Scan probe: send the captured scan request and drain the RX ring
+        // for the firmware's scan notifications.
+        constexpr bool scan_probe = true;
+
+        if constexpr (scan_probe) {
+            const bool sent = _tx.send(0x0d, 0x1,
+                                       span<const u8>(gt_scan::request,
+                                                      sizeof gt_scan::request));
+
+            logs::info("scan request sent=%d", sent ? 1 : 0);
+            astia::log::flush();
+
+            const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                                   _rx_scratch.pages() * astia::mm::heap::page_bytes);
+            rx_packet      notification;
+
+            for (u32 waited = 0; waited < 10000000; waited += 2000) {
+                while (_rx.next_frame(scratch, notification))
+                    log_notification(notification);
+
+                _link.delay(2000);
+            }
+
+            logs::info("scan drain done");
+            astia::log::flush();
+
+            dump_error_table("post-scan", 0x811a94);
         }
 
 
