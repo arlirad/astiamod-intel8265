@@ -2,8 +2,10 @@
 
 #include <astia/api/wifi.h>
 #include <astia/core/task.hpp>
+#include <astia/dev/polled_irq.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/net/netdev.hpp>
 
 #include "alive.hpp"
 #include "dma.hpp"
@@ -103,6 +105,14 @@ namespace astia::intel8265 {
         bool send_assoc_frame(const scan_bss& target);
         bool install_key(u8 kind, const u8* key, usz length);
         bool send_eapol_frame(const u8* frame, usz length);
+        void start_data_poll();
+        void stop_data_poll();
+        void poll_data();
+        static void poll_data_entry(void* context);
+        static void kick_tx(void* context);
+        void service_tx();
+        void handle_tx_response(const rx_packet& packet);
+        void handle_rx_data(const rx_packet& packet);
         bool extract_eapol(const rx_packet& packet, u8* out, usz& length) const;
         void capture_eapol(const rx_packet& packet);
         bool pop_eapol(u8* out, usz& length);
@@ -140,6 +150,24 @@ namespace astia::intel8265 {
         u16                        _eapol_sizes[4]{};
         u8                         _eapol_head  = 0;
         u8                         _eapol_count = 0;
+
+        // Station data plane: the netdev is an Ethernet link above the
+        // 802.11 station, with CCMP offloaded to the firmware.
+        astia::net::netdev         _netdev{"wlan0", this};
+        astia::dev::polled_irq     _data_irq;
+        bool                       _data_polling      = false;
+        bool                       _netdev_registered = false;
+        bool                       _pairwise_valid    = false;
+        u8                         _pairwise_key[16]{};
+        u64                        _tx_pn = 1;
+        struct pending_data_tx {
+            bool                      used = false;
+            astia::net::tx_request    request{};
+        };
+        pending_data_tx            _pending_data_tx[astia::intel8265::tx_queue::slots]{};
+        u8                         _tx_frame[1600]{};
+        u8                         _rx_frame[1514]{};
+
         radio                      _radio;
         astia::wifi::device*       _published = nullptr;
     };

@@ -58,7 +58,7 @@ namespace astia::intel8265 {
         // IWL_MVM_DQA_MIN_MGMT_QUEUE queue, used for auth/assoc mgmt frames.
         static constexpr u32 aux_queue_id    = 5;
         static constexpr usz aux_first_bytes = 64;
-        static constexpr usz aux_slot_bytes  = 1024;
+        static constexpr usz aux_slot_bytes  = 2048;
         static constexpr usz region_aux_tfd  = 7;
         static constexpr usz region_aux_first = 8;
         static constexpr usz region_aux_data = 9;
@@ -76,8 +76,13 @@ namespace astia::intel8265 {
 
         /// Transmit one 802.11 frame (header + body) on the aux queue.
         /// `sta_id` is the AP station (0); `rate_n_flags` uses the old rate
-        /// format.  Returns false when the frame is too large or unaligned.
-        bool send_frame(span<const u8> frame, u8 sta_id, u32 rate_n_flags);
+        /// format.  `sec_ctl` selects link-layer encryption: TX_CMD_SEC_CCM
+        /// (2) with a 16-byte CCMP key in `key`; the frame then carries the
+        /// 8-byte CCMP header after the 802.11 header.  Returns false when
+        /// the frame is too large or unaligned.
+        bool send_frame(span<const u8> frame, u8 sta_id, u32 rate_n_flags,
+                        u8 sec_ctl = 0, const u8* key = nullptr,
+                        u8* slot_out = nullptr);
 
         /// Compatibility wrapper for management frames.
         bool send_mgmt(span<const u8> frame, u8 sta_id, u32 rate_n_flags) {

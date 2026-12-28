@@ -6,7 +6,9 @@
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/module.hpp>
+#include <astia/net/bus.hpp>
 #include <astia/net/netlink.hpp>
+#include <astia/net/registry.hpp>
 
 #include "dma.hpp"
 #include "firmware.hpp"
@@ -171,6 +173,10 @@ namespace astia::intel8265 {
 
         if (ssid == nullptr)
             return false;
+
+        stop_data_poll();
+        _netdev.clear_link_flags(astia::net::link_up);
+        _pairwise_valid = false;
 
         _associated  = false;
         _connected   = false;
@@ -854,6 +860,10 @@ namespace astia::intel8265 {
     }
 
     bool driver::disconnect_station() {
+        stop_data_poll();
+        _netdev.clear_link_flags(astia::net::link_up);
+        _pairwise_valid = false;
+
         _associated  = false;
         _connected   = false;
         _eapol_head  = 0;
@@ -1050,7 +1060,23 @@ namespace astia::intel8265 {
                    sent ? 1 : 0, static_cast<unsigned>(status));
         astia::log::flush();
 
-        return sent && (status & 0xff) == 1;
+        if (!sent || (status & 0xff) != 1)
+            return false;
+
+        if (!group) {
+            for (usz index = 0; index < 16; ++index)
+                _pairwise_key[index] = key[index];
+
+            _pairwise_valid = true;
+            _tx_pn          = 1;
+            _netdev.add_link_flags(astia::net::link_up);
+            start_data_poll();
+
+            logs::info("data plane up");
+            astia::log::flush();
+        }
+
+        return true;
     }
 
     bool driver::send_eapol_frame(const u8* frame, usz length) {
@@ -1114,6 +1140,238 @@ namespace astia::intel8265 {
         }
 
         return true;
+    }
+
+    void driver::start_data_poll() {
+        if (_data_polling || !_netdev_registered)
+            return;
+
+        _data_irq.configure(&driver::poll_data_entry, this);
+
+        if (_data_irq.start(5))
+            _data_polling = true;
+    }
+
+    void driver::stop_data_poll() {
+        if (!_data_polling)
+            return;
+
+        _data_irq.stop();
+        _data_polling = false;
+    }
+
+    void driver::poll_data_entry(void* context) {
+        static_cast<driver*>(context)->poll_data();
+    }
+
+    void driver::poll_data() {
+        const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                               _rx_scratch.pages() * astia::mm::heap::page_bytes);
+        rx_packet      packet;
+
+        while (_rx.next_frame(scratch, packet)) {
+            if (packet.cmd == 0x1c && packet.group == 0)
+                handle_tx_response(packet);
+            else if (packet.cmd == 0xc1 && packet.group == 0)
+                handle_rx_data(packet);
+        }
+
+        (void) _netdev.tx().poll();
+    }
+
+    void driver::kick_tx(void* context) {
+        static_cast<driver*>(context)->service_tx();
+    }
+
+    void driver::service_tx() {
+        astia::net::tx_request request{};
+
+        while (_netdev.tx().dequeue(request)) {
+            const bool valid = _connected && _pairwise_valid &&
+                               request.data != nullptr && request.length >= 14 &&
+                               request.length <= 14 + 1500;
+
+            if (!valid) {
+                _netdev.tx().complete(request, -EIO);
+                continue;
+            }
+
+            const u8* eth = request.data;
+            u8*       out = _tx_frame;
+
+            // Data + ToDS + Protected (CCMP).
+            out[0] = 0x08;
+            out[1] = 0x41;
+
+            for (usz index = 0; index < 6; ++index) {
+                out[4 + index]  = _current.bssid[index];
+                out[10 + index] = _mac[index];
+                out[16 + index] = eth[index];
+            }
+
+            out[22] = 0;
+            out[23] = 0;
+
+            // CCMP header: PN0 PN1 0 (0x20 | keyid << 6) PN2..PN5.
+            const u64 pn = _tx_pn++;
+
+            out[24] = static_cast<u8>(pn);
+            out[25] = static_cast<u8>(pn >> 8);
+            out[26] = 0;
+            out[27] = 0x20;
+            out[28] = static_cast<u8>(pn >> 16);
+            out[29] = static_cast<u8>(pn >> 24);
+            out[30] = static_cast<u8>(pn >> 32);
+            out[31] = static_cast<u8>(pn >> 40);
+
+            // LLC/SNAP carries the Ethernet type.
+            out[32] = 0xaa;
+            out[33] = 0xaa;
+            out[34] = 0x03;
+            out[35] = 0x00;
+            out[36] = 0x00;
+            out[37] = 0x00;
+            out[38] = eth[12];
+            out[39] = eth[13];
+
+            const usz payload = request.length - 14;
+
+            if (40 + payload > sizeof _tx_frame) {
+                _netdev.tx().complete(request, -EIO);
+                continue;
+            }
+
+            for (usz index = 0; index < payload; ++index)
+                out[40 + index] = eth[14 + index];
+
+            const usz frame_len = 40 + payload;
+            const u32 rate      = _current.channel > 14 ? 0x400du : 0x420au;
+            u8        slot      = 0;
+
+            if (!_tx.send_frame(span<const u8>(out, frame_len), 0, rate, 0x02,
+                                _pairwise_key, &slot)) {
+                _netdev.tx().complete(request, -EIO);
+                continue;
+            }
+
+            if (slot < tx_queue::slots) {
+                _pending_data_tx[slot].request = request;
+                _pending_data_tx[slot].used    = true;
+            }
+            else {
+                _netdev.tx().complete(request, -EIO);
+                continue;
+            }
+
+        }
+    }
+
+    void driver::handle_tx_response(const rx_packet& packet) {
+        if (packet.payload_length < 44)
+            return;
+
+        const u8* r    = packet.payload;
+        const u8  slot = r[24];
+
+        if (slot >= tx_queue::slots || !_pending_data_tx[slot].used)
+            return;
+
+        const u16 status = static_cast<u16>(r[36]) |
+                           static_cast<u16>(r[37]) << 8;
+        const bool ok = (status & 0xff) == 1 || (status & 0xff) == 2;
+
+        _pending_data_tx[slot].used = false;
+
+        astia::net::tx_request request = _pending_data_tx[slot].request;
+
+        _pending_data_tx[slot].request = {};
+
+        _netdev.tx().complete(request, ok ? 0 : -EIO);
+    }
+
+    void driver::handle_rx_data(const rx_packet& packet) {
+        if (packet.payload_length < 4 + 24 + 4)
+            return;
+
+        const u8* payload = packet.payload;
+        const usz flen    = static_cast<usz>(payload[0]) |
+                         static_cast<usz>(payload[1]) << 8;
+
+        if (flen < 24 || 4 + flen + 4 > packet.payload_length)
+            return;
+
+        const u8* frame = payload + 4;
+        const u8* sp    = payload + 4 + flen;
+        const u32 status = static_cast<u32>(sp[0]) |
+                           static_cast<u32>(sp[1]) << 8 |
+                           static_cast<u32>(sp[2]) << 16 |
+                           static_cast<u32>(sp[3]) << 24;
+
+        const u8 fc0 = frame[0];
+        const u8 fc1 = frame[1];
+
+        if ((fc0 & 0x0c) != 0x08 || (fc1 & 0x03) != 0x02)
+            return;
+
+        if ((fc0 & 0x40) != 0) // null-data subtype
+            return;
+
+        if ((status & 0x3) != 0x3)
+            return;
+
+        const bool protected_frame = (fc1 & 0x40) != 0;
+
+        if (protected_frame) {
+            if ((status & 0x700) != 0x200 || (status & 0x40) == 0)
+                return;
+        }
+
+        usz hdr_len = 24;
+
+        if ((fc0 & 0x80) != 0)
+            hdr_len += 2; // QoS control
+
+        if ((fc1 & 0x80) != 0)
+            hdr_len += 4; // HT control
+
+        if (protected_frame)
+            hdr_len += 8; // CCMP header
+
+        if (hdr_len + 8 > flen)
+            return;
+
+        const u8* llc = frame + hdr_len;
+
+        if (llc[0] != 0xaa || llc[1] != 0xaa || llc[2] != 0x03 || llc[3] != 0x00 ||
+            llc[4] != 0x00 || llc[5] != 0x00)
+            return;
+
+        const usz data_len = flen - hdr_len - 8;
+
+        if (data_len == 0 || data_len > 1500)
+            return;
+
+        u8* out = _rx_frame;
+
+        // AP -> STA (FromDS): A1 is the DA, A3 is the SA.
+        for (usz index = 0; index < 6; ++index) {
+            out[index]     = frame[4 + index];
+            out[6 + index] = frame[16 + index];
+        }
+
+        out[12] = llc[6];
+        out[13] = llc[7];
+
+        for (usz index = 0; index < data_len; ++index)
+            out[14 + index] = llc[8 + index];
+
+        astia::net::packet_view view{};
+
+        view.first       = span<const u8>(out, 14 + data_len);
+        view.length      = static_cast<u32>(14 + data_len);
+        view.wire_length = view.length;
+
+        _netdev.dispatch_rx(view);
     }
 
     bool driver::send_phy_context(u8 action, u8 band, u8 channel) {
@@ -3439,6 +3697,26 @@ namespace astia::intel8265 {
 
         _published = &_radio;
 
+        _netdev.set_kind(astia::net::link_kind::ethernet);
+        _netdev.set_mac(_mac);
+        _netdev.set_mtu(1500);
+        _netdev.clear_link_flags(astia::net::link_up);
+        _netdev.tx().set_kick(&driver::kick_tx, this);
+
+        if (!astia::net::devices().register_device(_netdev)) {
+            logs::error("netdev registration failed");
+            astia::log::flush();
+        }
+        else {
+            _netdev_registered = true;
+
+            const auto bound = co_await astia::net::bus::bind(_netdev);
+            const bool bound_ok = bound.has_value && bound.value;
+
+            logs::info("netdev wlan0 registered bound=%d", bound_ok ? 1 : 0);
+            astia::log::flush();
+        }
+
         co_return 0;
     }
 
@@ -3451,6 +3729,14 @@ namespace astia::intel8265 {
     }
 
     astia::core::task<void> driver::remove(const astia::hw::device_info&) {
+        stop_data_poll();
+
+        if (_netdev_registered) {
+            (void) co_await astia::net::bus::unbind(_netdev);
+            astia::net::devices().unregister_device(_netdev);
+            _netdev_registered = false;
+        }
+
         detach();
 
         co_return astia::error_t::enone;
@@ -4160,6 +4446,8 @@ namespace astia::intel8265 {
     }
 
     void driver::detach() {
+        stop_data_poll();
+
         if (_published != nullptr) {
             astia::wifi::unregister_device(*_published);
 

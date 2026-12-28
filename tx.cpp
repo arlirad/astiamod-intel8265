@@ -269,7 +269,8 @@ namespace astia::intel8265 {
         return true;
     }
 
-    bool tx_queue::send_frame(span<const u8> frame, u8 sta_id, u32 rate_n_flags) {
+    bool tx_queue::send_frame(span<const u8> frame, u8 sta_id, u32 rate_n_flags,
+                              u8 sec_ctl, const u8* key, u8* slot_out) {
         if (frame.size() < 24 || _aux_tfd_host.empty())
             return false;
 
@@ -325,9 +326,14 @@ namespace astia::intel8265 {
         put_le32(tx + 12, rate_n_flags);
 
         tx[16] = sta_id;
-        tx[17] = 0; // sec_ctl: unencrypted
+        tx[17] = sec_ctl;
         tx[18] = 0; // initial_rate_index
         tx[19] = 0;
+
+        if (key != nullptr) {
+            for (usz index = 0; index < 16; ++index)
+                tx[20 + index] = key[index];
+        }
 
         put_le32(tx + 40, 0xffffffffu); // life_time infinite
         tx[49] = 60;                    // rts retry limit
@@ -398,8 +404,11 @@ namespace astia::intel8265 {
         tfd[3] = num_tbs;
 
         // Byte-count table entry: DWORD count, station id in bits 12..15.
+        // CCMP adds the 8-byte MIC on top of the frame length, CRC and
+        // delimiter, exactly like iwl_txq_gen1_update_byte_cnt_tbl().
+        const u32 auth_overhead = (sec_ctl & 0x07u) == 0x02u ? 8u : 0u;
         const u32 bc_len =
-            (tx_cmd_len + 4 + 4 + 3) / 4; // tx_len + CRC + delimiter, dwords
+            (tx_cmd_len + auth_overhead + 4 + 4 + 3) / 4;
         const u16 bc_entry = static_cast<u16>(bc_len | (static_cast<u32>(sta_id) << 12));
         const usz bc_index =
             aux_queue_id * bc_entries + slot;
@@ -411,6 +420,9 @@ namespace astia::intel8265 {
 
             put_le16(_bc_host.data() + bc_dup * bc_entry_bytes, bc_entry);
         }
+
+        if (slot_out != nullptr)
+            *slot_out = static_cast<u8>(slot);
 
         _aux_write_ptr = (slot + 1) & (slots - 1);
 
