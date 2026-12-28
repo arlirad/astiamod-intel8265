@@ -1989,3 +1989,24 @@ reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
   carry an optional body to fill handlers and wifi GET_SCAN accepts an
   astia_wifi_interface selector (previously hardcoded to device 0).
   The in-probe scan_probe is left off (false); scans come from netlink.
+- Target AP found: SSID "🤫🧏‍♂️ wifimaxxing" = 29 bytes
+  f0 9f a4 ab f0 9f a7 8f e2 80 8d e2 99 82 ef b8 8f 20 77 69 66 69
+  6d 61 78 78 69 6e 67 (ZWJ sequence + space + wifimaxxing), channel 1,
+  WPA2-PSK (RSN), observed BSSID d6:67:6e:36:4c:35 (may be randomized).
+  Scan results now accumulate across radio::scan() calls (table cleared
+  only at construction), and each BSS log includes hex SSID, sec, BSSID.
+  One PL MCC experiment (source 1 = MCC_SOURCE_ME) returned status 4
+  (illegal) and is reverted to the GT capture form (ZZ, source 0x10).
+  A scan during that experiment reported complete=1; with ZZ complete
+  is usually not seen within the 8 s window.  (Inconclusive.)
+- Wired up radio::connect(ssid, passphrase): finds the exact SSID bytes
+  in the scan table (rescans once if absent), logs target BSSID/channel/
+  cipher, then stops: the association path is not implemented yet.
+  Verified through `wpad connect 1 '<ssid>' vivasawczuk`: driver logs
+  "connect: target bssid=d6:67:6e:36:4c:35 ch=1 sec=1" then "connect:
+  association path not implemented yet", wpad rc=1.
+- Next for association: TX data/mgmt queue 1 (captured ADD_STA sta 1 /
+  SCD_QUEUE_CFG tid 8, fifo 5, window 64), TFD with TX_CMD+802.11 hdr+
+  payload, open-system auth + assoc frames, ADD_STA for AP, MAC_CONTEXT
+  filter for data/EAPOL RX, ADD_STA_KEY, and a background RX/EAPOL
+  event path into the wifi netlink layer.

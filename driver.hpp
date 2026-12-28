@@ -48,12 +48,7 @@ namespace astia::intel8265 {
         astia::usz scan_results(astia::wifi::bss_info* out,
                                 astia::usz             capacity) override;
 
-        bool connect(const char* ssid, const char* passphrase) override {
-            (void) ssid;
-            (void) passphrase;
-
-            return false;
-        }
+        bool connect(const char* ssid, const char* passphrase) override;
 
         bool disconnect() override {
             return false;
@@ -100,6 +95,7 @@ namespace astia::intel8265 {
         bool send_mvm_command(u8 cmd, u8 group, span<const u8> payload);
         bool run_scan();
         usz  copy_scan_results(astia::wifi::bss_info* out, usz capacity) const;
+        bool connect_station(const char* ssid, const char* passphrase);
         bool send_paging(const firmware_image& image, u32 paging_size);
         bool nvm_command(span<const u8> request, span<u8> out,
                          u16& response_offset, u16& returned, u16& section_size,

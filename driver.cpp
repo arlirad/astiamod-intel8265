@@ -144,9 +144,95 @@ namespace astia::intel8265 {
         return _owner != nullptr ? _owner->copy_scan_results(out, capacity) : 0;
     }
 
-    bool driver::run_scan() {
-        _scan.clear();
+    bool radio::connect(const char* ssid, const char* passphrase) {
+        return _owner != nullptr && _owner->connect_station(ssid, passphrase);
+    }
 
+    bool driver::connect_station(const char* ssid, const char* passphrase) {
+        (void) passphrase;
+
+        if (ssid == nullptr)
+            return false;
+
+        usz length = 0;
+
+        while (ssid[length] != '\0' && length <= scan_ssid_max)
+            ++length;
+
+        if (length == 0 || length > scan_ssid_max)
+            return false;
+
+        const scan_bss* target = nullptr;
+
+        for (usz index = 0; index < _scan.count() && target == nullptr; ++index) {
+            const scan_bss& bss = _scan.at(index);
+
+            if (bss.ssid_length != length)
+                continue;
+
+            bool match = true;
+
+            for (usz byte = 0; byte < length; ++byte) {
+                if (bss.ssid[byte] != static_cast<u8>(ssid[byte])) {
+                    match = false;
+                    break;
+                }
+            }
+
+            if (match)
+                target = &bss;
+        }
+
+        if (target == nullptr) {
+            logs::info("connect: ssid not in scan table, scanning");
+            astia::log::flush();
+            (void) run_scan();
+
+            for (usz index = 0; index < _scan.count() && target == nullptr; ++index) {
+                const scan_bss& bss = _scan.at(index);
+
+                if (bss.ssid_length != length)
+                    continue;
+
+                bool match = true;
+
+                for (usz byte = 0; byte < length; ++byte) {
+                    if (bss.ssid[byte] != static_cast<u8>(ssid[byte])) {
+                        match = false;
+                        break;
+                    }
+                }
+
+                if (match)
+                    target = &bss;
+            }
+        }
+
+        if (target == nullptr) {
+            logs::info("connect: ssid not found");
+            astia::log::flush();
+
+            return false;
+        }
+
+        logs::info("connect: target bssid=%x:%x:%x:%x:%x:%x ch=%u sec=%u",
+                   static_cast<unsigned>(target->bssid[0]),
+                   static_cast<unsigned>(target->bssid[1]),
+                   static_cast<unsigned>(target->bssid[2]),
+                   static_cast<unsigned>(target->bssid[3]),
+                   static_cast<unsigned>(target->bssid[4]),
+                   static_cast<unsigned>(target->bssid[5]),
+                   static_cast<unsigned>(target->channel),
+                   static_cast<unsigned>(target->cipher));
+        logs::info("connect: association path not implemented yet");
+        astia::log::flush();
+
+        return false;
+    }
+
+    bool driver::run_scan() {
+        // Results accumulate across scans (deduped by BSSID) so repeated
+        // scans cover APs missed by the short per-channel dwell.
         u8 scan_cfg_payload[160];
         usz cfg_length = 0;
         const mvm_command_desc scan_cfg{0x0c, 0x1, "SCAN_CFG"};
@@ -180,8 +266,13 @@ namespace astia::intel8265 {
                     accepted = true;
                 else if (pkt.cmd == 0xc1 && pkt.group == 0x0)
                     _scan.add_mpdu(pkt.payload, pkt.payload_length);
-                else if (pkt.cmd == 0x0f && pkt.group == 0x0)
+                else if ((pkt.cmd == 0x0f || pkt.cmd == 0xb5) && pkt.group == 0x0)
                     complete = true;
+                else if (pkt.cmd != 0xc0 && pkt.group == 0x0)
+                    logs::info("scan notif cmd=%x group=%x len=%u",
+                               static_cast<unsigned>(pkt.cmd),
+                               static_cast<unsigned>(pkt.group),
+                               static_cast<unsigned>(pkt.payload_length));
             }
 
             _link.delay(2000);
@@ -189,6 +280,32 @@ namespace astia::intel8265 {
 
         logs::info("scan done accepted=%d complete=%d bss=%u", accepted ? 1 : 0,
                    complete ? 1 : 0, static_cast<unsigned>(_scan.count()));
+
+        for (usz index = 0; index < _scan.count(); ++index) {
+            const scan_bss& bss = _scan.at(index);
+            u32             words[8]{};
+
+            for (usz byte = 0; byte < scan_ssid_max; ++byte)
+                words[byte / 4] |= static_cast<u32>(bss.ssid[byte]) << ((byte % 4) * 8);
+
+            logs::info("scan bss %u len=%u %x %x %x %x %x %x %x %x ch=%u sec=%u "
+                       "bssid=%x:%x:%x:%x:%x:%x",
+                       static_cast<unsigned>(index),
+                       static_cast<unsigned>(bss.ssid_length),
+                       static_cast<unsigned>(words[0]), static_cast<unsigned>(words[1]),
+                       static_cast<unsigned>(words[2]), static_cast<unsigned>(words[3]),
+                       static_cast<unsigned>(words[4]), static_cast<unsigned>(words[5]),
+                       static_cast<unsigned>(words[6]), static_cast<unsigned>(words[7]),
+                       static_cast<unsigned>(bss.channel),
+                       static_cast<unsigned>(bss.cipher),
+                       static_cast<unsigned>(bss.bssid[0]),
+                       static_cast<unsigned>(bss.bssid[1]),
+                       static_cast<unsigned>(bss.bssid[2]),
+                       static_cast<unsigned>(bss.bssid[3]),
+                       static_cast<unsigned>(bss.bssid[4]),
+                       static_cast<unsigned>(bss.bssid[5]));
+        }
+
         astia::log::flush();
 
         return accepted;
@@ -1696,7 +1813,8 @@ namespace astia::intel8265 {
                 log_scd_snapshot("post-phy-db");
             }
 
-            // iwlwifi asks for the world regulatory domain ("ZZ", source 16).
+            // iwlwifi asks for the world regulatory domain ("ZZ", source
+            // 0x10 GET_CURRENT); the GT capture uses this query form.
             build_mcc_update_cmd(0x5a5a, 0x10, 0, mvm_command);
             (void) send_mvm_command(hcmd_mcc_update, 0x1,
                                     span<const u8>(mvm_command, mcc_update_cmd_bytes));
