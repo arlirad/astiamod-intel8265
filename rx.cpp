@@ -1,5 +1,7 @@
 #include "rx.hpp"
 
+#include <astia/log.hpp>
+
 #include "registers.hpp"
 
 namespace astia::intel8265 {
@@ -219,6 +221,16 @@ namespace astia::intel8265 {
         _link.write(fh_rscsr_chnl0_wptr, 0);
 
         _link.write(fh_rscsr_chnl0_rbdcb_base, rbd_pointer(_rbd_device));
+
+        {
+            using logs = astia::log::context<"intel8265">;
+
+            logs::info("rx regions rbd=%llx bufs=%llx status=%llx",
+                       static_cast<unsigned long long>(_rbd_device),
+                       static_cast<unsigned long long>(_buffers_device),
+                       static_cast<unsigned long long>(_status_device));
+            astia::log::flush();
+        }
         _link.write(fh_rscsr_chnl0_stts_wptr, static_cast<u32>(_status_device >> 4));
 
         _link.write(fh_mem_rcsr_chnl0_config,

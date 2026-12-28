@@ -1,5 +1,7 @@
 #include "tx.hpp"
 
+#include <astia/log.hpp>
+
 #include "registers.hpp"
 
 namespace astia::intel8265 {
@@ -65,21 +67,23 @@ namespace astia::intel8265 {
 
         const usz length = payload.size() + header_size;
 
-        // The scheduler reads the frame length from the byte-count table.
-        // iwlwifi adds the CRC and delimiter and rounds up to a dword.
-        const usz bc_index = queue_id * bc_entries + _write_ptr;
-        const u16 bc_entry = static_cast<u16>((length + 8 + 3) & ~usz{3});
+        // iwlwifi's host-command enqueue does not program the byte-count
+        // table at all (the FIFO mode scheduler reads the TFD's TB length).
+        constexpr bool program_bc = true;
 
-        _bc_host[bc_index * 4]     = static_cast<u8>(bc_entry);
-        _bc_host[bc_index * 4 + 1] = static_cast<u8>(bc_entry >> 8);
+        if constexpr (program_bc) {
+            const usz bc_index = queue_id * bc_entries + _write_ptr;
+            const u16 bc_entry = static_cast<u16>((length + 8 + 3) & ~usz{3});
 
-        // The scheduler prefetches up to 64 TFDs; only the first 64 slots
-        // have a duplicate entry (iwlwifi TFD_QUEUE_SIZE_BC_DUP).
-        if (_write_ptr < 64) {
-            const usz bc_dup = queue_id * bc_entries + 256 + _write_ptr;
+            _bc_host[bc_index * 4]     = static_cast<u8>(bc_entry);
+            _bc_host[bc_index * 4 + 1] = static_cast<u8>(bc_entry >> 8);
 
-            _bc_host[bc_dup * 4]     = static_cast<u8>(bc_entry);
-            _bc_host[bc_dup * 4 + 1] = static_cast<u8>(bc_entry >> 8);
+            if (_write_ptr < 64) {
+                const usz bc_dup = queue_id * bc_entries + 256 + _write_ptr;
+
+                _bc_host[bc_dup * 4]     = static_cast<u8>(bc_entry);
+                _bc_host[bc_dup * 4 + 1] = static_cast<u8>(bc_entry >> 8);
+            }
         }
 
         const u32 address = static_cast<u32>(_cmd_device + _write_ptr * cmd_slot_bytes);
@@ -96,9 +100,40 @@ namespace astia::intel8265 {
 
         _write_ptr = (_write_ptr + 1) & (slots - 1);
 
-        _link.write(hbus_targ_wrptr, _write_ptr | (queue_id << 8));
+        // Ring the doorbell with NIC access held, like iwlwifi's command
+        // path (iwl_pcie_set_cmd_in_flight keeps the NIC awake while the
+        // command is enqueued).
+        if (_link.grab_nic_access()) {
+            _link.write(hbus_targ_wrptr, _write_ptr | (queue_id << 8));
+            _link.release_nic_access();
+        }
 
         return true;
+    }
+
+    void tx_queue::dump_slot(u32 slot) const {
+        using logs = astia::log::context<"intel8265">;
+
+        const u8* tfd = _tfd_host.data() + slot * tfd_bytes;
+        const u32 addr = static_cast<u32>(tfd[4]) | static_cast<u32>(tfd[5]) << 8 |
+                         static_cast<u32>(tfd[6]) << 16 | static_cast<u32>(tfd[7]) << 24;
+
+        const usz bc_index = queue_id * bc_entries + slot;
+        const u32 bc = static_cast<u32>(_bc_host[bc_index * 4]) |
+                       static_cast<u32>(_bc_host[bc_index * 4 + 1]) << 8;
+
+        if (addr < static_cast<u32>(_cmd_device) ||
+            addr + 4 > static_cast<u32>(_cmd_device) + cmd_buffer_bytes) {
+            logs::info("slot %x tb=%x bc=%x (outside cmd buffer)", slot, addr, bc);
+            return;
+        }
+
+        const u8* hdr = _cmd_host.data() + (addr - static_cast<u32>(_cmd_device));
+
+        logs::info("slot %x tb=%x bc=%x hdr=%x.%x seq=%x", slot, addr, bc, hdr[1], hdr[0],
+                   static_cast<unsigned>(hdr[2]) |
+                       static_cast<unsigned>(hdr[3]) << 8);
+        astia::log::flush();
     }
 
     void tx_queue::reclaim() {
@@ -148,6 +183,16 @@ namespace astia::intel8265 {
 
         if (!_dma.region(region_cmd, cmd_buffer_bytes, _cmd_host, _cmd_device))
             return false;
+
+        {
+            using logs = astia::log::context<"intel8265">;
+
+            logs::info("tx regions tfd=%llx cmd=%llx bc=%llx",
+                       static_cast<unsigned long long>(tfd_device),
+                       static_cast<unsigned long long>(_cmd_device),
+                       static_cast<unsigned long long>(_bc_device));
+            astia::log::flush();
+        }
 
         clear(_cmd_host);
 

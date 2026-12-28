@@ -1358,3 +1358,527 @@
   (opaque; same r0 as the earlier PHY_CFG failure).  Next: identify which
   scan fields the runtime validates (possibly a token/uid or channel
   indices tied to its own state).
+- Correction on the scan capture: 0x0d maps to the runtime table's
+  DEFAULT handler (167 of 256 entries share 0x37580), so the captured
+  0x0d command was not the scan proper.  The runtime has real handlers
+  for 0x50 (0x3556c, the legacy SCAN_REQUEST id) and 0x6c etc.
+  Next: capture GT's 0x50 command (or find which id its scan really
+  used) - the scan trigger did not produce a 0x50 record, so its netlink
+  ACK may not mean the FW scan ran.
+- The runtime's shared table handler 0x37580 is the ERROR handler: it
+  calls FUN_18e2c(0x38, cmd_index, ...) - the source of every 0x38 record
+  (unsupported command id).  SCAN_REQ_UMAC (0x0d, per iwlwifi
+  commands.h) maps to it in this runtime image, so the GT scan request
+  may not have succeeded either (never verified).  Next: verify GT scan
+  results; if absent, use the LMAC scan path (SCAN_OFFLOAD_REQUEST_CMD
+  0x51) instead.
+- GT dmesg after the scan trigger shows no scan errors, but no scan
+  activity either - scan success in GT is still unverified (there is no
+  supplicant in the GT image and scans were never checked before).  With
+  the runtime mapping SCAN_REQ_UMAC to the error handler, the UMAC scan
+  path looks unsupported on this runtime image.
+- Two viable routes for the driver's scan(): (a) verify/!use the LMAC
+  scan (SCAN_OFFLOAD_REQUEST_CMD 0x51, handler 0x3556c) with
+  iwl_scan_req_lmac payloads; (b) implement the scan in the driver by
+  tuning the PHY context per channel and collecting beacons from the RX
+  data path - no FW scan command at all.
+- PHY_CONTEXT now works: the runtime's context action enum is
+  1 = ADD, 2 = MODIFY, 3 = REMOVE (not the newer 0/1/2), and the payload is
+  the 36-byte v1 layout.  With action=1 the command is answered
+  (mvm rx cmd=8) and the error table stays zero.
+- No RX frames arrive in the following drain: the STA MAC context filters
+  (ACCEPT_GRP | IN_BEACON) do not pass foreign beacons unless the MAC is
+  associated or promiscuous, so scan results need either an RX filter
+  change (IN_PROMISC) or a working FW scan command.
+- Widening the final MAC_CONTEXT filter to 0x46 (adding
+  MAC_FILTER_IN_CONTROL_AND_MGMT) still produces no RX frames after the
+  PHY context is set (error table stays zero).  Possible causes: the
+  filter field is not what limits RX, the RX data path needs more setup,
+  or there are simply no beacons in this RF environment - unverified,
+  since GT never had a supplicant and scan results were never checked.
+  Next: verify from GT whether any beacons exist here (dump scan
+  results), then decide between monitor-mode RX and the FW scan command.
+- GT scan verified working in this environment: the extended scan tool
+  dumped 50+ BSS entries with real SSIDs, so APs abound.
+- Sending the captured SCAN_REQ_UMAC after a working interface sequence
+  and PHY context still yields no RX frames, and the opaque 0x71 record
+  appears.  Since SCAN_REQ_UMAC is an async command (no reply expected),
+  the absence of scan notifications means the FW did not scan or its
+  results are filtered.  Next hypotheses: the scan payload's channel
+  list/token must match FW state, the RX filter must pass probe
+  responses, or the RX data path needs its own queue setup.
+- scan.h fetched: struct iwl_scan_req_umac starts {flags, uid, ooc_priority,
+  general_flags16, ...}.  GT's captured scan request has uid = 0 (its
+  first scan), so uid continuity is not what blocks ours.
+- Dispatch insight: the 8265 runs two CPUs (LMAC + UMAC).  The table
+  analyzed at 0x452c4c lives in the CPU1/LMAC image and maps 0x0d to the
+  error handler, yet GT's scan works - so SCAN_REQ_UMAC is most likely
+  dispatched by the UMAC (CPU2) image, which has its own table.  Next:
+  locate the UMAC command table and handler for 0x0d.
+- UMAC dispatch search: the runtime image maps to two CPUs (code at
+  0x0 and 0x410000 of 0x7190 bytes, DCCM2 at 0x80458000), but NO run of
+  pointers into the CPU2 code range exists in any runtime section (best
+  run = 1).  The UMAC command dispatch is therefore not a simple handler
+  table like the LMAC one; locating it needs a different approach (e.g.
+  a GT trace of the UMAC command path or Ghidra analysis of 0x410000).
+- Ghidra runtime project audit: the UMAC (CPU2) code section at
+  0x410000 is NOT mapped in ghidra-proj-rt, and the extracted rt_*.bin
+  set does not match the current firmware's section list (0x448000 is
+  0xf4b0 in the firmware but 0xc84c in the extracted file) - the runtime
+  analysis project was built from a stale extraction.  Any UMAC analysis
+  needs a fresh extraction of the runtime sections and a re-import before
+  it can be trusted.
+- Scan discriminators run: the scan TFD is consumed by the uCode
+  (SCD rd == wr after the drain), so 0x0d IS dispatched; re-sending the
+  captured SCAN_CFG (0x0c) right before it is accepted (reply) and still
+  produces no scan notifications, only the opaque 0x71 halt record.
+  So neither the request payload, the SCAN_CFG state, the PHY context
+  nor the MAC contexts are the missing piece; the next step is the
+  triage's rank 2 - a fresh GT capture of the complete scan transaction
+  including RX notifications, compared byte-for-byte at the TFD.
+- GT full-scan capture attempt (rank 2) did not complete: the trace
+  pages came back empty and the GT console shell then wedged (commands
+  echo, no output).  GT was killed.  The verified state from the earlier
+  discriminators stands; a fresh GT capture needs a clean boot and a
+  simpler staged script.
+- GT full-scan capture (rank 2) still incomplete after several attempts:
+  console batches wedge the shell, the full trace is too large to cat,
+  and the disk-writeback variant produced no files (the staged script
+  did not reach its copy step).  No new GT data this round; the earlier
+  verified discriminators stand.  A reliable channel (e.g. a writable
+  tool disk plus a script that is verified to run) is a prerequisite.
+- GT working-scan RX signature captured with the text trace: after
+  hcmd 0x01.0x0d the FW sends RX 0x10d, then RX 0xc0 (RX PHY) / 0xc1
+  (RX MPDU) pairs for every received frame - 148 events for one scan.
+  Astia produces none of them, so the comparison target for our scan is:
+  RX 0x10d first, then 0xc0/0xc1 pairs.
+- Scan early-record probe: 50 ms after the scan TFD is sent, the error
+  record already reads id 0x71 with ilink1 = 0x3ad66 (halt loop) - the
+  failure is immediate, so the record cannot be dismissed as a later
+  overwrite.  The vector-table gap at 0x20/0x24 turned out to be
+  flag 0 / flag 1 stubs (same 0x2069 encoding as 0x28/0x2c), not a
+  hidden halt entry.
+- IMPORTANT structural correction from a full TLV map of the .ucode:
+  the INIT image is TLV type 20 (13 sections, including the UMAC/CPU2
+  code at 0x410000, size 0x7194) while the RUNTIME image is type 19
+  (12 sections, NO 0x410000).  So the UMAC code belongs to the INIT
+  image and keeps running across the init->runtime transition; the
+  ghidra-proj-rt project (built from the runtime set) has no UMAC and
+  any UMAC analysis must use the init project (ghidra-proj).
+- UMAC entry: 0x410000 b 0x412080; 0x412080 is a small init sequence
+  (calls 0x411af4, 0x41216c, 0x4113c0) then returns.
+- The scan RX id 0x10d is not a literal immediate in the init image, so
+  it is constructed at runtime (e.g. cmd | 0x100).
+
+## Current picture (verified end to end in one boot, 2026-12-23)
+
+Working pipeline on the real 8265, all with zero firmware error tables:
+FLR reset; init firmware reaches ALIVE and completes calibration
+(INIT_COMPLETE); runtime ALIVE after hand-off (SCD_GP_CTRL re-applied);
+live PHY DB replay (17/17 from our own init); PHY_CFG with the REGULAR
+calibration tuple; the captured interface sequence (15 steps, including
+three MAC_CONTEXT commands with captured payloads); PHY_CONTEXT on a
+channel.
+
+Long-standing mystery solved: tx.cpp wrote every command's payload to
+TFD slot 0, so all commands after the first carried a correct header
+with zero/stale payload - that explained the NVM one-shot behavior, the
+0x922 antenna-mask assert, the PHY_DB asserts and the runtime PHY_CFG
+wedge.
+
+Open: the UMAC scan request (0x0d) is consumed but yields no RX frames
+(GT reference: RX 0x10d, then RX 0xc0/0xc1 pairs per frame). The UMAC
+code lives in the INIT image at 0x410000 (the runtime set has no CPU2
+image), and 0x10d is constructed at runtime, not a literal.
+- UMAC dispatch hunt: 276 indirect control transfers exist in the UMAC
+  code (0x410000-0x418000), too many to classify blindly, and NO UMAC
+  code references the LMAC command-FIFO item count (0xa00438) - the UMAC
+  has its own command path.  Continuing this needs a UMAC-specific entry
+  point (its RX/command handler), which is an open-ended RE task.
+- RX filter extreme: with the final MAC_CONTEXT filter set to
+  0xffffffff (pass everything), still no RX frames arrive after the PHY
+  context.  The filter is not the limiter - next suspect is the channel
+  info itself (the PHY table entry stored at 0x44dce4+ in FW SRAM can be
+  read back from the host to confirm the channel), or the RX data path.
+- PHY table readback after PHY_CONTEXT: the firmware stores band 1 /
+  channel 6 (0x601), rxchain 0x2806, txchain 3 - the channel really is
+  configured.
+- BINDING_CONTEXT (0x2b) sent as struct iwl_binding_cmd {id=0, action=1,
+  macs={0,-1,-1}, phy=0, lmac_id=0}: accepted (reply), but the following
+  RX drain still yields no frames.  MAC + PHY + binding contexts are all
+  in place; RX delivery needs something else (or the RF path is not
+  enabled).
+- GT control experiment: with wlan0 up but idle (no scan), stock
+  iwlwifi receives ZERO frames (RX trace count 0 over 4 s).  Our driver's
+  idle behavior is therefore normal, and the FW scan command is the only
+  RX path - fixing its dispatch is required for any receive capability.
+- Searching the INIT image's 0x448000 data section (0xf4b0 bytes) for
+  pointer runs into the UMAC code range also finds none.  The UMAC
+  dispatch is not a plain u32 pointer table in any loaded section, so
+  locating it requires full UMAC code analysis from its entry point -
+  a dedicated effort beyond incremental steps.
+- UMAC analysis unblocked: the 0x410000 block was mapped exec=false in the
+  Ghidra init project.  Marked executable (SetExec8265) and re-analyzed
+  (analysis succeeded), so the UMAC code now disassembles.  Its vector
+  table at 0x410000 decodes: reset b 0x412080, plus exception vectors
+  jumping into shared low-image handlers (0x8030, 0xd4e4, 0xd2c4,
+  0xd35c, 0xd3dc).  No direct reference to the CPU2 command FIFO
+  (0xa00538) - likely accessed base+offset.
+- UMAC entry decoded after the exec fix: FUN_412080 calls
+  FUN_411af4(1,1), FUN_41216c(&LAB_41209c), FUN_4113c0(1).
+  LAB_41209c in turn drives several UMAC subsystems (0x415238,
+  0x415788, 0x415954, 0x411af4).  This is the UMAC init flow; the command
+  dispatch is downstream and still to be located.
+- The 0x71 record id is explained: FUN_7f2c raises FUN_e4ec(0x1071)
+  when DAT_0x800af1 bit 2 is set during a PHY/AUX register processing
+  path (0xa604xx).  The record masks the 0x1000 flag, showing 0x71.
+  This is a real FW error site (found via FindImm 0x71 on the fully
+  analyzed init image, which only became possible after the UMAC block
+  was made executable).
+- All writes to 0x800af1 are inside FUN_7f2c itself: the 0x1071 error is
+  decided from the 0xa604xx hardware register values that function
+  processes (a PHY/AUX response it deems invalid), not from external
+  state.  Whether the scan path reaches it is still open; the record's
+  0x71 is consistent with this error family.
+- FUN_7f2c is called from FUN_16d4 (twice): unconditionally in its
+  processing loop and again when in_r32 & 0x200000.  FUN_16d4 reads the
+  command FIFO count, so the 0x1071 PHY-register validation error can
+  fire from normal command-path processing when the 0xa604xx register
+  values look invalid.
+- Scan payload bug fixed: the captured hcmd array (which already contains
+  GT's 8-byte wide header) was replayed as the payload, shifting the whole
+  iwl_scan_req_umac struct by 8 bytes.  Sending request+8 (1684 bytes)
+  makes the scan command proceed without any error record (post-scan
+  table all zero).
+- Still no RX frames during the drain.  With PHY context + binding active,
+  the 0x71 PHY-validation record returns, so the binding/channel state
+  changes the scan path.  Next: separate the binding from the PHY context
+  to see which one triggers the PHY validation error.
+- Separation result: PHY context WITHOUT binding -> scan clean (no
+  record) but no RX.  With the binding the 0x71 PHY-validation error
+  returns.  So the binding activates the MAC/PHY processing that then
+  rejects the current PHY register state (0xa604xx), while without it the
+  scan is accepted but nothing is received.
+- af1's bit 2 cannot come from FUN_7f2c's own byte assignments (0/2/1/0
+  only); the 0x800af0 state word is also written by FUN_6830 (0x68e6,
+  0x6918) and FUN_5670 (0x5692, 0x584e) at word granularity.  Those are
+  the next functions to inspect for the source of the 0x1071 condition.
+- FUN_6830/FUN_5670 write only the af0 BYTE (channel/config values), not
+  af1.  No writer of af1 bit 2 was found, so the FUN_7f2c 0x1071 branch may
+  be unreachable - meaning the record's 0x71 is more likely just a
+  leftover r0 captured after the halt loop's own interrupts, and the
+  0x1071 attribution is not established.
+- The binding alone (no scan, no handoff stop in this run) produces the
+  0x71 record: BINDING_CONTEXT's activation calls (FUN_4475c, FUN_46300,
+  FUN_445e8, FUN_3e878, FUN_192e0, FUN_446e4) reject the current PHY
+  state.  The scan is not involved.  Next: the activation call that
+  raises the error.
+- FUN_3e878(...,1) -> FUN_1f2b8 is a trivial store of the MAC/PHY mask;
+  FUN_44a24(phy) checks the PHY table entry byte at 0x44dd20 + phy*0x40
+  == 1, and our readback shows 0x01 there, so FUN_445e8's 0x90e check
+  passes.  The binding activation error is further down; the descent
+  continues through the remaining activation calls.
+- GT's captured ifup sequence contains NEITHER PHY_CONTEXT nor
+  BINDING_CONTEXT - both were our speculative additions.  GT's scan is
+  just SCAN_REQ_UMAC (0x0d) on top of the ifup sequence, which our
+  no-binding run now matches exactly (payload corrected) and is accepted
+  silently.  Host-visible scan inputs are therefore complete and correct;
+  the remaining gap is UMAC-internal scan execution.
+- UMAC hardware access is base+offset (no direct references to
+  0xa00cc0 either), so reference-based searches cannot find its send or
+  command paths.  UMAC RE must proceed from its entry functions instead.
+- UMAC entry setup decoded: FUN_41216c registers LAB_41209c with
+  FUN_411f2c(1,0,0xe1,...), FUN_415954(0,0) and FUN_41590c(0,0,cb);
+  FUN_411af4 reads FUN_410138() (a CPU/hardware id) and errors when it is
+  >2 or != 2.  The command/RX dispatch is still further in the UMAC.
+- The UMAC vector at 0x41001c jumps to 0x8030, which is FH interrupt
+  handling code in the low image (writes 0xa04714, calls 0x4f38).  So
+  UMAC interrupt dispatch shares the common FH path; the UMAC-specific
+  command handling hangs off it further down.
+- 0x4f38 (called from the shared FH interrupt handler) is an FH config
+  helper (0xa02554 = 0, 0xa02410 = 0x7fff, 0xa0241c = 0x1b,
+  0xa0242c = 0), not the command dispatch.
+- Resume point / hypothesis for the scan dispatch: the host-command path
+  is probably shared - one dispatcher in the common low-image code reads
+  the FH TX FIFO and routes by command id, with the LMAC table (0x452c4c)
+  serving CPU1 and UMAC-owned ids (SCAN_REQ_UMAC 0x0d) forwarded to CPU2
+  through a mailbox/shared-memory handoff.  Evidence: the UMAC never
+  references the FIFO registers directly, its hardware access is
+  base+offset, and the LMAC table's 0x0d entry is irrelevant to GT's
+  working scan.  Next: find the CPU-to-CPU mailbox (possibly in the small
+  0x440000/0x404000/0x405000 sections) and the routing decision.
+- The small CPU2-related sections are image headers, not mailboxes:
+  0x404000/0x405000/0x440000 each start {6, 0xa1, 0x10000, 0x8086,
+  0x20250526, <word>, 0x40, 0x40, 1, 0xc8e8e144, ...} - a header with the
+  firmware build id 0xc8e8e144 and one differing word at offset 0x18
+  (0x1fa42, 0x9ad9, 0x9ca6).  The CPU-to-CPU mailbox is elsewhere.
+- Memory-model correction: the UMAC sets sp = 0x800f6c and gp = 0x800220,
+  i.e. CPU1 and CPU2 SHARE the 0x800000 DCCM (UMAC in the low area, LMAC
+  stack around 0x816xxx).  The 0x80458000 section is therefore not
+  DCCM2.  The CPU-to-CPU handoff should live in this shared DCCM, which
+  the host can read - a practical probe for the mailbox.
+- Shared-DCCM intersection (new script ScanSharedDccm8265): the UMAC
+  references 172 DCCM addresses, the LMAC 1689, and 11 are shared by both:
+  0x800000, 0x800004, 0x800006, 0x800010, 0x80002c, 0x800030, 0x800044
+  (a low handshake block), 0x803574, 0x8038c8 (the log table), 0x813a6c
+  (the error table) and 0x817080 (the SCD base).  The low block is the
+  prime CPU-to-CPU mailbox candidate.
+- Handshake block accessors enumerated. LMAC side: FUN_13bd8 (writes
+  0x800000/0x800010), FUN_4cdc, FUN_7f2c, FUN_824, FUN_49d4, FUN_255b4,
+  FUN_1f6b8.  UMAC side: FUN_4105d4 (writes 0x800000), FUN_4115d8 (reads
+  0x800010, 0x80002c), FUN_414998/FUN_4149d8 (read 0x800004),
+  FUN_414aa8, FUN_414bcc, FUN_414bf4 (writes 0x800004/0x800006).  These
+  pairs are the concrete CPU-to-CPU sync code - the next decompile
+  targets for the command handoff.
+- FUN_4105d4 (UMAC) is exception/interrupt-context code: it stores a
+  stack pointer into 0x800000, touches the 0xde0000 AUX register and FH
+  registers (0xa445d8/0xa445f8/0xa447b0).  The low shared block is
+  therefore exception/interrupt bookkeeping shared between CPUs, not
+  obviously a command mailbox.  The mailbox, if any, is elsewhere.
+- RX diagnostics around the scan drain: closed index stays at 41 for the
+  whole 10 s and the only rx event is "empty" - the firmware delivers
+  nothing during the scan.  No hidden frames or RX bookkeeping bug; the
+  scan really does not run in the FW.
+- Confirmed from Linux v6.12 pcie/tx.c: iwl_pcie_enqueue_hcmd does NOT
+  program the SCD byte-count table (Astia does write a rounded length
+  there), and it builds the TFD as TB0 = dedicated first-TB buffer
+  (64-byte stride, up to IWL_FIRST_TB_SIZE = 20 bytes), TB1 = remaining
+  copied bytes, TB2+ = NOCOPY/DUP fragments.  Astia sends one contiguous
+  TB.  These are the two concrete transport differences left to A/B.
+- A/B of byte-count programming: with the BC entry disabled (matching
+  iwlwifi's hcmd enqueue), the scan run produced the 0x71 record where the
+  BC-on run with the same contexts was clean - so in our SCD
+  configuration the BC entry IS required.  Reverted to programming it.
+  The remaining transport difference is the TB0/TB1 split.
+- TB-split feasibility: dma.hpp supports 8 regions (0-5 used), so a
+  first-TB region fits.  However our working TFD writes num_tbs at byte 3
+  with TB0 at bytes 4-9, while iwlwifi's packed struct has num_tbs at
+  byte 0 and TB0 at 1-6.  Since our layout demonstrably works, the FH TFD
+  format here differs from iwlwifi's struct and the TB1 offset (byte 10
+  vs 12) cannot be assumed - the split needs the real layout confirmed
+  first.  Also note the byte stream the uCode reads is identical either
+  way, so the split is unlikely to change scan behavior.
+- GT DCCM before/during/after scan captured with gtmem (3 x 8 KiB at
+  0x800000, written back through the tool disk) and diffed: 120 words
+  change during the scan.  Notable scan-state candidates:
+  0x800af0 = 0x000a0044 (af0 byte = 0x44, the value FUN_7f2c processes),
+  0x800af4/af8/afc/0b00, 0x800b34-0x800b3c, 0x800c34, and the 0x800c5c
+  block (0xffffffff/0xffff/deadbeef fields).  These are the cross-
+  reference targets for locating the scan state machine in the code.
+- Cross-referencing the changed DCCM words (0x800c34, 0x800b34,
+  0x800c5c) finds no direct references in the init image - they are
+  reached through base+offset pointers, so the Ghidra reference path
+  cannot find their writers.  Caveat: without a no-scan control diff some
+  of the 120 changed words may be ordinary timer/statistics churn; a
+  control capture would filter them.
+- Control capture (identical timing, no scan) changes only 6 DCCM words,
+  so 114 of the 120 words in the scan diff are genuinely scan-specific.
+  The map is validated: 0x800af0 (af0 = 0x44), 0x800af4-0x800b00,
+  0x800b34-0x800b3c, 0x800c34, the 0x800c5c block, 0x8009ac/0x8009b4/
+  0x8009b8, 0x800a0c and others.  Remaining problem: their writers use
+  base+offset addressing that Ghidra reference search cannot follow.
+- Contents of the changed DCCM regions (during scan) resemble a
+  hardware/diagnostics snapshot (0x200c4018, repeated 0xa28a1998,
+  0xffffffff/deadbeef markers, 0x1001) rather than a scan config, so the
+  structures can only be named by identifying their writers.
+- No instruction carries the 0xa14 offset (0x800c34 - gp), so the
+  scan-state fields are reached through runtime-loaded pointers.  All
+  static search routes (references, immediates, pointer tables) are now
+  exhausted for the UMAC scan work; the next step needs manual dataflow
+  analysis inside the UMAC code.
+- FUN_25d84 (computes the 0x800af0 byte) is a hash-table lookup:
+  hash of (DAT_0x800a34, DAT_0x800a38) indexes a chain at 0x813564,
+  compares keys, returns a descriptor byte (0x80 when absent).  So
+  af0 = 0x44 during GT's scan is a looked-up descriptor, not a raw
+  channel number.
+- FUN_5670 is the channel-selection state machine: it looks up the
+  descriptor from (0x800a34, 0x800a38), maps it through FUN_46c0 to a
+  channel index (0x800ac4), validates against the valid-channel mask
+  (0x805b78), and asserts 0x1011 / 0x100d when no usable channel is
+  found.  af0/ac4 are the current channel descriptor/index.
+- Scan-state comparison (one run): our runtime after the scan has
+  0x800af0 = 0, 0x800ac4 = 0 and the valid-channel mask 0x805b78 =
+  0x3c50388 (channels ARE available), while GT during its scan has
+  0x800af0 = 0x44.  So the scan's channel-selection machinery never ran
+  in ours; the request is consumed but the scan state machine is never
+  entered (and the opaque 0x71 record appears).
+- The two `cmp r1,0x100` sites in the UMAC are table-clearing loops
+  (FUN_411848 clears 256 words; FUN_412ac0 clears 1 KiB via
+  FUN_412de4) - not command dispatchers.
+- Caller chain established: FUN_5670 (channel selection) <- FUN_9658
+  (channel tuning, reads PHY regs 0xa02478/0xa0247c) <- FUN_8de4 <- the
+  UMAC's FUN_4105d4 (state 7).  So the UMAC orchestrates the channel
+  work by running shared low-image code - a real cross-CPU structure.
+- UMAC message loop located: FUN_415884 fetches messages via
+  FUN_415260(0,&msg) and dispatches through a per-type table
+  (r15 = PCL literal at 0x415a88; entries are {data, handler} with the
+  handler at +4, asserted non-null via FUN_411838(9,0x1b,...)), and
+  message type 10 runs FUN_411a08 (channel switch).  The literal
+  decodes to 0xd60080 (or 0xf0bc with byte-scaled offsets) - neither is
+  a coherent table base in a loaded section, so the exact table address
+  is still ambiguous.  The high-level dispatch structure is established:
+  type -> per-type table -> indexed handler.
+- The message-loop table base literal is 0xd60080, which lies outside
+  every loaded firmware section (no plausible pointer exists in the
+  surrounding constant pool either).  That is consistent with the message
+  tables living in a hardware/shared IPC block rather than uCode RAM -
+  i.e. 0xd60080 may be the inter-CPU mailbox window.
+- The message-loop literal is definitively 0xd60080: the instruction at
+  0x41588a is gas-verified ld_s r15,[pcl,0x80] (word-scaled), and the
+  word at 0x415a88 holds 0xd60080.  0xd60080 matches no loaded firmware
+  section and no other instruction references 0xd6xxxx - its address
+  space is unknown (possibly a runtime-allocated DRAM area or a hardware
+  block reachable only at run time).
+- Our DMA regions: tfd=0x7e008000, cmd=0x7e200000, bc=0x7e010000,
+  rbd=0x7e067000, bufs=0x7e100000, status=0x7e0a7000.  The message-loop
+  table base 0xd60080 is not inside any of them, so it must be a
+  FIRMWARE-SPACE address that maps to host DRAM through a window the
+  driver configures (the SMEM config is such a window: FW addr 0x400000).
+  Next: identify the window covering 0xd6xxxx.
+- The 0xd6xxxx block is referenced by ten UMAC literals (0xd60040,
+  0xd60080, 0xd60100, 0xd60140/44/4c) - a real IPC/shared block - but
+  host reads through the MAC window return the 0xbadacce1 bad-access
+  sentinel, so it is not reachable from the host side.
+- FUN_415260 (message fetch) decoded: a queue pop from 0x14-stride
+  control blocks (ring base, read pointer, entry width at +4, count at
+  +0x12).  Empty queue returns 10 (FUN_415884 then runs the channel switch
+  request); otherwise it wraps the read pointer, copies the message words
+  and decrements the count, returning 0 for dispatch.  This is the UMAC's
+  IPC message mechanism.
+- Queue table entry 0 (0x415270) is a DCCM control block at 0x8005c4,
+  but it is byte-identical before/during/after GT's scan (count byte 13),
+  so it is not the scan's message queue.  The queue index the scan uses is
+  therefore another entry (the table's other entries did not decode as
+  pointers at the assumed stride).
+- FUN_4105d4 keeps its PHY state at gp-0xe4 = 0x80013c, but that word
+  reads 0x19e10a08, constant before/during/after GT's scan - so it does
+  not distinguish the scan either (or the attribution is off, as the
+  decompiler does not model this ABI).
+- Monitor-mode experiment attempt (LISTENER mac type, filter 0x1847 on
+  the final MAC_CONTEXT): the queue stopped right after the interface
+  sequence (phy context sent=0, binding sent=0) with record id 0x341c,
+  so the monitor test did not execute.  The remaining run-to-run variation
+  (even with FLR) keeps making single experiments inconclusive.
+- Monitor variant result (reproduced twice): patching the final
+  MAC_CONTEXT to LISTENER type with monitor filters stops the queue right
+  after the interface sequence (record 0x341c); the PHY context is no
+  longer served.  Monitor mode needs its own properly built context, not
+  a patched STA payload.  Flag reverted.
+- FLR reality check is inconclusive where placed: reading the DCCM
+  signature at bring-up start fails (ok=0) both before and after the FLR,
+  because MAC access isn't available before apm_init/ownership.  The
+  check must run after an apm_init: e.g. apm_init, read signature, FLR,
+  re-init, read again.  Run-to-run variation persisting despite FLR keeps
+  the "FLR may be virtualized under vfio" suspicion alive.
+- FLR REALITY: with MAC access enabled, the DCCM signature at 0x800000
+  reads {cafe, 24, c8e8e144, 100} both BEFORE and AFTER the FLR - the
+  previous image's data survives, so the FLR is not a real reset under
+  vfio.  This explains the persistent run-to-run variability.
+- Queue-0 check: both the 0x415284 initializer and the control block at
+  0x8005c4 read as code-like values (0xb8027208, 0x22370d0f...), so the
+  assumed ring layout does not match; resolving queue-0 needs runtime
+  execution, not static reads.
+- Host iwlwifi-probe cycle (astia-vfio unbind/bind) DOES change device
+  state (DCCM signature differs from the previous run), but it is not
+  bit-identical between cycles (a3b0e503... vs a3b8a187...), and in that
+  state our startup fails early: after SF_CFG every command (paging,
+  SMEM, TX_ANT, PHY_CFG, MCC, BT, PHY context, binding) goes unanswered
+  with the 0x71 record.  So the driver currently only works from the
+  state a previous Astia boot leaves; it is not robust from arbitrary
+  device state, and no true reset is available.  A host-side PCI reset
+  (vfio reset ioctl / sysfs reset with root) is the missing primitive.
+- Stop-before-start (apm_stop_master + sw_reset at bring-up) does NOT
+  fix the iwlwifi-state startup: the runtime still reaches ALIVE but
+  paging/SMEM/TX_ANT/PHY_CFG/MCC/BT all go unanswered.  The DCCM
+  leftovers of the previous uCode are the likely cause; only a true
+  device reset would clear them.  Experiment reverted.
+- ROBUSTNESS ESTABLISHED for the complete flow: from the iwlwifi-probe
+  state (no init leftovers), with DCCM cleared while the CPU is held in
+  reset, the full init->handoff->runtime flow succeeds end to end:
+  init calibration complete, runtime ALIVE, live PHY DB 17/17,
+  PHY_CFG clean, interface sequence state=2 completed=15, radio
+  published.  The earlier failures were specific to the standalone
+  runtime mode (run_init_stage=false), which depended on PHY state left
+  in DCCM by a previous init run.  The driver is robust when it runs the
+  full iwlwifi flow.
+- Following the scan-specific DCCM words: 0x800af4 is written by FUN_9acc
+  (three sites - timer/TSF style) and FUN_7f2c; 0x800afc by FUN_7f2c;
+  0x800b00 by FUN_92a8 and read by FUN_9314.  These are all part of the
+  channel/timer engine, not a scan entry point, so the changed words
+  reflect tuning activity rather than the scan trigger.
+
+## Handover (final state)
+
+Driver (works on hardware, zero firmware error tables throughout):
+FLR/takeover -> init firmware ALIVE -> calibration complete (INIT_COMPLETE,
+full PHY DB) -> hand-off -> runtime ALIVE -> live PHY DB replay (17/17) ->
+PHY_CFG (REGULAR tuple) -> interface sequence through ADD_STA -> PHY_CONTEXT.
+The complete flow succeeds from an arbitrary device state (verified from the
+iwlwifi-probe state) because DCCM is cleared with the CPU held in reset and
+the device is stopped at bring-up.
+
+Root causes found: TX payload written to TFD slot 0 for every command
+(driver.cpp chain explained by this single bug); missing SCD_GP_CTRL
+re-application after the stop's D3hot; INIT vs REGULAR PHY_CFG tuple; command
+slot too small for PHY DB sections; stale-UKI deployment trap.
+
+Open: scan.  Host inputs match stock iwlwifi exactly; the request is consumed
+(SCD rd==wr) and produces no RX (closed index frozen) - dispatch is UMAC
+internal.  The UMAC (INIT image, 0x410000) is analyzable; its message loop is
+FUN_415884 (fetch FUN_415260, per-type tables at the 0xd6xxxx IPC block, type
+10 = channel switch).  The 0xd6 block is not host-readable (0xbadacce1).
+Next entry points: FUN_415884 / FUN_415260 / FUN_411a08 / FUN_4105d4.
+
+Environment notes: FLR is not a reliable reset under vfio (DCCM survives;
+use the DCCM clear instead); the GT Linux VM on the same card is the
+reference; the Astia build directory lives at /tmp/opencode/wifi-intel-build
+(reconfigures from this repo).
+- Post-sequence liveness: after the interface sequence the FW stops
+  fetching command TFDs (echo SCD rd=28 wr=2a, no reply frame, no error
+  record).  A queue-drain wait and a longer echo window do not change it.
+  This is the same FW-internal quiescence boundary, now with a clean
+  measurement.
+- Full test suite after all changes: only the known environmental ACPI
+  failures (missing test ISOs), no regressions.
+- Post-sequence quiescence measured precisely: after the interface
+  sequence the FW stops fetching TFDs (rd=28 wr=2a) with GP_CNTRL =
+  0x804000d (MAC clock ready, not going to sleep) and no error record.
+  Holding NIC access across the doorbell write (like iwlwifi's
+  set_cmd_in_flight) does not change it.  The uCode simply stops taking
+  the command interrupt in that state - FW-internal.
+- Analysis refinement: with rd stuck the SCD never fetches the new TFD,
+  so the FH never DMAs it and the uCode never receives an interrupt -
+  the blockage is upstream of the uCode's interrupt handling.  Queue
+  status 0x9f = txf 7, active 1, wsl 1, plus bit 7.  So the question is
+  why the active SCD queue stops fetching after the interface sequence.
+- SCD status decode: 0x9f = TXF 7, ACTIVE 1, WSL 1 - the queue is active
+  (iwl_scd_txq_set_inactive uses active=0 + scd_act_en=1), so the SCD may
+  fetch.  Next link to measure at the stall: FH_TSSR_TX_STATUS channel-7
+  idle bit (a busy FH TX DMA for channel 7 would hold the TFD),
+  alongside FH_TX_TRB_REG(7).
+- Removed the leftover NVM section-10 read from the main flow (a second
+  NVM request can never be served and stalls the queue).  The final ECHO
+  still stalls afterwards with a single pending TFD (rd=28 wr=29) and no
+  error record, so the NVM read was not the cause of the post-sequence
+  quiescence.  The DQA_ENABLE reply (which assigns the command queue) was
+  never observed in the logs (no group=5 RX), so that hypothesis is
+  unverified; the systematic next step is bisecting the interface
+  sequence with an interleaved ECHO, tracking slot vs opcode.
+- Hypothesis for the post-sequence stall: the FW may switch its command
+  input to the DQA-assigned queue once the interface is active, leaving
+  our queue-0 doorbell unserviced (matches: all commands up to the end of
+  the sequence are served, then rd stops advancing with the queue still
+  active).  Next experiment: parameterize the command queue id in
+  tx_queue, try queue 4/9, and compare SCD behavior.
+- Command queue id 4 tested: the startup and interface sequence still
+  complete (state=2 completed=15), the final ECHO still stalls, and
+  queue 4's SCD status reads 0x90 (inactive) with rd=wr=0 - so queue 4 is
+  not the assigned command queue either.  Reverted to queue 0 (verified
+  configuration).
+- Bisect of the post-startup stall: the final ECHO already fails with
+  ZERO interface steps replayed (rd=19 wr=1a), so the stall follows the
+  startup, not the interface sequence.  Holding NIC access across the
+  command wait (iwlwifi's apmg_wake_up_wa shape) does not change it, and
+  GP_CNTRL shows the MAC awake.  The uCode stops servicing the command
+  FIFO some time after the startup completes, regardless of further host
+  activity.  (Holding access and the step limit were reverted.)

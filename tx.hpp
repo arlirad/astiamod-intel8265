@@ -47,6 +47,9 @@ namespace astia::intel8265 {
         /// Release the TFD the firmware has finished with.
         void reclaim();
 
+        /// Diagnostic: log the TFD, command header and byte count of `slot`.
+        void dump_slot(u32 slot) const;
+
         private:
         transport&   _link;
         dma_regions& _dma;
