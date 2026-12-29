@@ -31,6 +31,13 @@ jobs:
           path: kernel
           persist-credentials: false
 
+      - name: Check out the Wi-Fi module headers
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: arlirad/astiamod-wifi
+          path: wifi
+          persist-credentials: false
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -43,6 +50,7 @@ jobs:
       - name: Run host unit tests
         env:
           ASTIA_KERNEL_SOURCE_DIR: ${{ github.workspace }}/kernel
+          ASTIA_WIFI_INCLUDE_DIR: ${{ github.workspace }}/wifi/src/include
           CXX: g++
           INTEL8265_HOST_BUILD: ${{ github.workspace }}/build-host-gcc
         run: sh tests/host.sh
@@ -50,6 +58,7 @@ jobs:
       - name: Run host sanitizer tests
         env:
           ASTIA_KERNEL_SOURCE_DIR: ${{ github.workspace }}/kernel
+          ASTIA_WIFI_INCLUDE_DIR: ${{ github.workspace }}/wifi/src/include
           CXX: clang++
           CXXFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           INTEL8265_HOST_BUILD: ${{ github.workspace }}/build-host-clang
@@ -72,6 +81,13 @@ jobs:
           path: kernel
           persist-credentials: false
 
+      - name: Check out the Wi-Fi module headers
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: arlirad/astiamod-wifi
+          path: wifi
+          persist-credentials: false
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -84,6 +100,7 @@ jobs:
       - name: Build intel8265.km
         env:
           ASTIA_KERNEL_SOURCE_DIR: ${{ github.workspace }}/kernel
+          ASTIA_WIFI_INCLUDE_DIR: ${{ github.workspace }}/wifi/src/include
           CXX: clang++
           LD: ld.lld
           INTEL8265_BUILD: ${{ github.workspace }}/build

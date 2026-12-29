@@ -1,6 +1,10 @@
 name: intel8265
 load: intel8265.km
 depends:
+  - eth
+  - ip
+  - udp
+  - tcp
   - wifi
 match:
   - bus: pci

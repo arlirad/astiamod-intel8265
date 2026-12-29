@@ -4,6 +4,12 @@ get_filename_component(ASTIA_INTEL8265_SOURCE_DIR
 get_filename_component(ASTIA_INTEL8265_TESTS_DIR
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests" ABSOLUTE)
 
+if(NOT EXISTS "${ASTIA_WIFI_INCLUDE_DIR}/wifi.hpp")
+    message(FATAL_ERROR
+            "Astia: wifi.hpp not found; set ASTIA_WIFI_INCLUDE_DIR to "
+            "astiamod-wifi/src/include")
+endif()
+
 set(ASTIA_INTEL8265_UNIT ${CMAKE_CURRENT_BINARY_DIR}/intel8265_unit)
 
 astia_add_host_unit(
@@ -218,7 +224,7 @@ else()
     set(ASTIAMOD_INTEL8265_REGISTER_FLAGS "")
 endif()
 
-set(ASTIAMOD_INTEL8265_HEADER_PATHS)
+set(ASTIAMOD_INTEL8265_HEADER_PATHS ${ASTIA_WIFI_INCLUDE_DIR}/wifi.hpp)
 foreach(_astiamod_header IN LISTS ASTIAMOD_INTEL8265_HEADERS)
     list(APPEND ASTIAMOD_INTEL8265_HEADER_PATHS
             ${ASTIA_INTEL8265_SOURCE_DIR}/${_astiamod_header})

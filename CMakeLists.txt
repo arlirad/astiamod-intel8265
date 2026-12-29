@@ -1,8 +1,9 @@
 # astiamod-intel8265 - Intel 8265 Wi-Fi driver module for Astia.
 #
-# The kernel build adds this directory with ASTIAMOD_INTEL8265_DIR pointing at
-# a checkout.  Standalone use expects a sibling ../astiakrn checkout (or
-# ASTIA_KERNEL_SOURCE_DIR) for kernel headers and CMake helpers.
+# The kernel build picks this checkout up through ASTIA_EXTERNAL_MODULE_REPOS
+# (or as a sibling astiamod-* checkout).  Standalone use expects a sibling
+# ../astiakrn checkout (or ASTIA_KERNEL_SOURCE_DIR) and the wifi module header
+# from a sibling ../astiamod-wifi checkout (or ASTIA_WIFI_INCLUDE_DIR).
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -21,7 +22,8 @@ if(NOT DEFINED ARCH)
 endif()
 
 if(NOT DEFINED ASTIA_WIFI_INCLUDE_DIR)
-    set(ASTIA_WIFI_INCLUDE_DIR ${ASTIA_KERNEL_SOURCE_DIR}/modules/wifi/include)
+    get_filename_component(ASTIA_WIFI_INCLUDE_DIR
+            "${CMAKE_CURRENT_SOURCE_DIR}/../astiamod-wifi/src/include" ABSOLUTE)
 endif()
 
 if(NOT DEFINED ASTIA_ARCH_INCLUDE_DIR)

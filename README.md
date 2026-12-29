@@ -1,31 +1,39 @@
 # astiamod-intel8265
 
-The Intel 8265 Wi-Fi driver for [Astia](https://example.invalid/astia).
+Intel 8265 Wi-Fi driver for [Astia](https://example.invalid/astia).
 
-Moved out of the Astia kernel repository (`modules/intel8265`) so the
-driver can evolve independently.  It builds as a library object
-(`driver.module.o`) that the `wifi` module links into `wifi.km`.
+The driver is a standalone loadable module (`intel8265.km`) that depends on the
+Wi-Fi control plane in
+[astiamod-wifi](https://github.com/arlirad/astiamod-wifi) (`wifi.km`) and the
+network stack modules (`eth`, `ip`, `udp`, `tcp`).  It binds the PCI function
+`8086:24fd`, brings up firmware and the radio, registers a
+`astia::wifi::device`, and publishes the `wln0` packet netdev.
 
 ## Building
 
-As part of an Astia build (picked up automatically from a sibling
-checkout, or explicitly):
+As part of an Astia build alongside `astiamod-wifi` (auto-discovered sibling
+checkouts, or explicit):
 
-    cmake -S <astia> -B build -DASTIAMOD_INTEL8265_DIR=$PWD
+    cmake -S <astia> -B build \
+          -DASTIA_EXTERNAL_MODULE_REPOS="$PWD;$PWD/../astiamod-wifi"
 
-Standalone (unit tests only), against an Astia checkout:
+Standalone against an Astia kernel checkout and an `astiamod-wifi` checkout:
 
-    cmake -S . -B build -DASTIA_KERNEL_SOURCE_DIR=<astia> -DARCH=x86_64 \
-          -DASTIA_BUILD_TESTS=ON
-    cmake --build build
+    ASTIA_KERNEL_SOURCE_DIR=../astiakrn \
+    ASTIA_WIFI_INCLUDE_DIR=../astiamod-wifi/src/include ./build.sh
+
+Override `ASTIA_WIFI_INCLUDE_DIR` when `astiamod-wifi` is not a sibling
+checkout.  Host unit tests:
+
+    ASTIA_KERNEL_SOURCE_DIR=../astiakrn tests/host.sh
+
+The module needs `/firmware/iwlwifi-8265-36.ucode` from the image or firmware
+package; without it the driver fails to bring up the radio.
 
 ## Layout
 
 - `intel8265/` - module manifest (`module.yaml`) and kernel CMake integration
-- `src/` - driver sources and headers:
-  - `driver.cpp/.hpp` - PCIe 8265 driver (transport, firmware, init/runtime)
-  - `transport.*`, `rx.*`, `tx.*`, `firmware_loader.*`, `mvm.*`, `alive.*`,
-    `scan.*`
-  - `nvm_gt.hpp`, `phy_db_gt.hpp` - reference data captured from stock iwlwifi
+- `src/` - PCIe transport, firmware loading, command queues, station and scan
+  path, netdev data plane, and `module_main.cpp`
 - `tests/` - host unit tests
-- `docs/STATUS.md` - the bring-up record and open questions
+- `docs/STATUS.md` - hardware bring-up record and open questions
