@@ -172,6 +172,6 @@ namespace astia::intel8265 {
         astia::wifi::device* _published = nullptr;
     };
 
-    /// Register the PCI driver.  Called from the wifi module entrypoint.
+    /// Register the PCI driver.  Called from the module entrypoint.
     bool init();
 } // namespace astia::intel8265
