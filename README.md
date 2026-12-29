@@ -27,8 +27,9 @@ checkout.  Host unit tests:
 
     ASTIA_KERNEL_SOURCE_DIR=../astiakrn tests/host.sh
 
-The module needs `/firmware/iwlwifi-8265-36.ucode` from the image or firmware
-package; without it the driver fails to bring up the radio.
+The module needs `/mod/firmware/iwlwifi-8265-36.ucode`, normally installed by
+the `firmwareintel8265` package (the `modintel8265` package depends on it).
+Without it the driver fails to bring up the radio.
 
 ## Layout
 

@@ -101,8 +101,8 @@ namespace astia::intel8265 {
                                                           << 8;
         }
 
-        constexpr char firmware_path[]    = "/firmware/iwlwifi-8265-36.ucode";
-        constexpr char calibration_path[] = "/firmware/calibration.bin";
+        constexpr char firmware_path[]    = "/mod/firmware/iwlwifi-8265-36.ucode";
+        constexpr char calibration_path[] = "/mod/firmware/calibration.bin";
         // DMA region slot for the paging blocks (RX uses 0-2, TX 3-5).
         constexpr astia::usz paging_region      = 6;
         constexpr astia::usz firmware_max_bytes = 4 * 1024 * 1024;
