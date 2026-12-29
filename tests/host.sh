@@ -4,6 +4,7 @@ set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 kernel=${ASTIA_KERNEL_SOURCE_DIR:-$root/../astiakrn}
+wifi_include=${ASTIA_WIFI_INCLUDE_DIR:-$root/../astiamod-wifi/src/include}
 build=${INTEL8265_HOST_BUILD:-$root/build-host}
 cxx=${CXX:-g++}
 cxxflags=${CXXFLAGS:-}
@@ -13,8 +14,14 @@ if [ ! -f "$kernel/include/astia/common.hpp" ]; then
     exit 1
 fi
 
+if [ ! -f "$wifi_include/wifi.hpp" ]; then
+    echo "astiamod-wifi header missing: $wifi_include/wifi.hpp" >&2
+    exit 1
+fi
+
 set -- \
     -DASTIA_KERNEL_SOURCE_DIR="$kernel" \
+    -DASTIA_WIFI_INCLUDE_DIR="$wifi_include" \
     -DARCH="${ARCH:-x86_64}" \
     -DASTIA_BUILD_TESTS=ON \
     -DCMAKE_CXX_COMPILER="$cxx"
