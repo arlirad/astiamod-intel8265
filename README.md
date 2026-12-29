@@ -32,7 +32,8 @@ package; without it the driver fails to bring up the radio.
 
 ## Layout
 
-- `intel8265/` - module manifest (`module.yaml`) and kernel CMake integration
+- `module.yaml` - devd module manifest
+- `intel8265/` - kernel CMake integration
 - `src/` - PCIe transport, firmware loading, command queues, station and scan
   path, netdev data plane, and `module_main.cpp`
 - `tests/` - host unit tests
