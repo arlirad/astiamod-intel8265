@@ -325,8 +325,8 @@ namespace astia::intel8265 {
             state.active_ci   = ctx[(state.active_idx & 0x1f) * 7 + 2];
             state.pending_ci  = ctx[(state.pending_idx & 0x1f) * 7 + 2];
             state.ok          = state.active_id == 0 && state.valid == 1 &&
-                                (state.active_ci & 0xff) == band &&
-                                ((state.active_ci >> 8) & 0xff) == channel;
+                       (state.active_ci & 0xff) == band &&
+                       ((state.active_ci >> 8) & 0xff) == channel;
             return state;
         };
 
@@ -705,8 +705,8 @@ namespace astia::intel8265 {
                                                      static_cast<u32>(frame[27]) << 8)
                                                   : 0xffff;
                         assoc_id     = flen >= 30 ? ((static_cast<u32>(frame[28]) |
-                                                      static_cast<u32>(frame[29]) << 8) &
-                                                     0x3fff)
+                                                  static_cast<u32>(frame[29]) << 8) &
+                                                 0x3fff)
                                                   : 0;
 
                         logs::info("connect: assoc reply fc=%x status=%x aid=%x len=%u",
