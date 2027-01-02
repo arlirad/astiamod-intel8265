@@ -1,6 +1,8 @@
 #pragma once
 
 #include <astia/api/wifi.h>
+#include <astia/core/det_task.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/dev/polled_irq.hpp>
 #include <astia/hw/driver.hpp>
@@ -78,76 +80,102 @@ namespace astia::intel8265 {
         astia::core::task<void>       remove(const astia::hw::device_info& info) override;
 
         private:
-        void detach();
-        bool collect_alive(alive_data& out);
-        void log_notification(const rx_packet& packet);
-        u8   capability_offset(u8 id) const;
-        bool pm_reset();
-        bool flr_reset();
-        void log_device_state(const char* tag);
-        void dump_error_table(const char* tag, u32 address);
-        void log_power_state(const char* tag);
-        void log_scd_state(const char* tag);
+        void                    detach();
+        astia::core::task<bool> collect_alive(alive_data& out);
+        void                    log_notification(const rx_packet& packet);
+        u8                      capability_offset(u8 id) const;
+        astia::core::task<bool> pm_reset();
+        astia::core::task<bool> flr_reset();
+        void                    log_device_state(const char* tag);
+        void                    dump_error_table(const char* tag, u32 address);
+        void                    log_power_state(const char* tag);
+        void                    log_scd_state(const char* tag);
 
         /// Full SCD/FH snapshot at a time point: queue rd/wr/status/context,
         /// SCD enables, FH TSSR status/error, interrupt status, GP_CNTRL and
         /// the raw head TFD (iwlwifi's stuck-TX diagnostics).
-        void        log_scd_snapshot(const char* tag);
-        bool        send_mvm_command(u8 cmd, u8 group, span<const u8> payload,
-                                     u32* status = nullptr);
-        bool        run_scan();
-        usz         copy_scan_results(astia::wifi::bss_info* out, usz capacity) const;
-        bool        connect_station(const char* ssid, const char* passphrase);
-        bool        disconnect_station();
-        bool        send_phy_context(u8 action, u8 band, u8 channel);
-        bool        send_auth_frame(const scan_bss& target);
-        bool        send_assoc_frame(const scan_bss& target);
-        bool        install_key(u8 kind, const u8* key, usz length);
-        bool        send_eapol_frame(const u8* frame, usz length);
-        void        start_data_poll();
-        void        stop_data_poll();
-        void        poll_data();
-        static void poll_data_entry(void* context);
-        static void kick_tx(void* context);
-        void        service_tx();
-        void        handle_tx_response(const rx_packet& packet);
-        void        handle_rx_data(const rx_packet& packet);
-        bool        extract_eapol(const rx_packet& packet, u8* out, usz& length) const;
-        void        capture_eapol(const rx_packet& packet);
-        bool        pop_eapol(u8* out, usz& length);
-        bool        wait_eapol(u32 microseconds, u8* out, usz& length);
-        void        emit_eapol_event(const u8* frame, usz length);
-        u32         device_index() const;
-        bool        send_paging(const firmware_image& image, u32 paging_size);
-        bool nvm_command(span<const u8> request, span<u8> out, u16& response_offset,
-                         u16& returned, u16& section_size, u16& status);
-        bool read_nvm(u16 section, u16 offset, u16 length, span<u8> out,
-                      u16& response_offset, u16& returned, u16& section_size, u16& status,
-                      u8 target = 0);
-        bool write_nvm(u16 section, u16 offset, span<const u8> data, u16& status);
-        bool read_nvm_section(u16 section, span<u8> out, u32& total);
+        void                    log_scd_snapshot(const char* tag);
+        astia::core::task<bool> send_mvm_command(u8 cmd, u8 group, span<const u8> payload,
+                                                 u32* status = nullptr);
+        bool                    start_scan();
+        astia::core::task<bool> run_scan_async();
+        usz copy_scan_results(astia::wifi::bss_info* out, usz capacity) const;
 
-        astia::hw::pci_mmio_region _bar;
-        astia::hw::pci_device*     _pci        = nullptr;
-        bool                       _bus_master = false;
-        pcie_platform              _platform;
-        shared_mem_cfg             _shared_mem;
-        transport                  _link{_platform};
-        astia::mm::dma_buffer      _keep_warm;
-        astia::mm::dma_buffer      _rx_scratch;
-        astia::mm::dma_buffer      _nvm_data;
-        kernel_dma_regions         _rx_dma;
-        rx_queue                   _rx{_link, _rx_dma};
-        tx_queue                   _tx{_link, _rx_dma};
-        scan_table                 _scan;
-        u8                         _mac[6]{};
-        scan_bss                   _current{};
-        bool                       _associated = false;
-        bool                       _connected  = false;
-        u8                         _eapol_frames[4][ASTIA_WIFI_EAPOL_MAX]{};
-        u16                        _eapol_sizes[4]{};
-        u8                         _eapol_head  = 0;
-        u8                         _eapol_count = 0;
+        struct key_install_request {
+            u8  kind = 0;
+            u8  key[16]{};
+            usz length = 0;
+        };
+
+        bool                    start_connect(const char* ssid, const char* passphrase);
+        astia::core::task<bool> connect_station(scan_bss target);
+        bool                    disconnect_station();
+        astia::core::task<bool> send_phy_context(u8 action, u8 band, u8 channel);
+        bool                    send_auth_frame(const scan_bss& target);
+        bool                    send_assoc_frame(const scan_bss& target);
+        bool                    start_key_install(u8 kind, const u8* key, usz length);
+        astia::core::task<void> drain_key_queue();
+        astia::core::task<bool> install_key(key_install_request request);
+        bool                    send_eapol_frame(const u8* frame, usz length);
+        void                    launch_eapol_wait();
+        astia::core::task<void> run_eapol_wait_async();
+        void                    start_data_poll();
+        void                    stop_data_poll();
+        void                    poll_data();
+        static void             poll_data_entry(void* context);
+        static void             kick_tx(void* context);
+        void                    service_tx();
+        void                    handle_tx_response(const rx_packet& packet);
+        void                    handle_rx_data(const rx_packet& packet);
+        bool extract_eapol(const rx_packet& packet, u8* out, usz& length) const;
+        void capture_eapol(const rx_packet& packet);
+        bool pop_eapol(u8* out, usz& length);
+        astia::core::task<bool> wait_eapol(u32 microseconds, u8* out, usz& length);
+        void                    emit_eapol_event(const u8* frame, usz length);
+        u32                     device_index() const;
+        astia::core::task<bool> send_paging(const firmware_image& image, u32 paging_size);
+        astia::core::task<bool> nvm_command(span<const u8> request, span<u8> out,
+                                            u16& response_offset, u16& returned,
+                                            u16& section_size, u16& status);
+        astia::core::task<bool> read_nvm(u16 section, u16 offset, u16 length,
+                                         span<u8> out, u16& response_offset,
+                                         u16& returned, u16& section_size, u16& status,
+                                         u8 target = 0);
+        astia::core::task<bool> write_nvm(u16 section, u16 offset, span<const u8> data,
+                                          u16& status);
+        astia::core::task<bool> read_nvm_section(u16 section, span<u8> out, u32& total);
+
+        astia::hw::pci_mmio_region    _bar;
+        astia::hw::pci_device*        _pci        = nullptr;
+        bool                          _bus_master = false;
+        pcie_platform                 _platform;
+        shared_mem_cfg                _shared_mem;
+        transport                     _link{_platform};
+        astia::mm::dma_buffer         _keep_warm;
+        astia::mm::dma_buffer         _rx_scratch;
+        astia::mm::dma_buffer         _nvm_data;
+        kernel_dma_regions            _rx_dma;
+        rx_queue                      _rx{_link, _rx_dma};
+        tx_queue                      _tx{_link, _rx_dma};
+        scan_table                    _scan;
+        mutable astia::core::spinlock _scan_lock;
+        u8                            _scan_running    = 0;
+        u8                            _scan_cancel     = 0;
+        u8                            _connect_running = 0;
+        mutable astia::core::spinlock _key_lock;
+        key_install_request           _key_queue[4]{};
+        u8                            _key_head           = 0;
+        u8                            _key_tail           = 0;
+        u8                            _key_count          = 0;
+        bool                          _key_worker_running = false;
+        u8                            _mac[6]{};
+        scan_bss                      _current{};
+        bool                          _associated = false;
+        bool                          _connected  = false;
+        u8                            _eapol_frames[4][ASTIA_WIFI_EAPOL_MAX]{};
+        u16                           _eapol_sizes[4]{};
+        u8                            _eapol_head  = 0;
+        u8                            _eapol_count = 0;
 
         // Station data plane: the netdev is an Ethernet link above the
         // 802.11 station, with CCMP offloaded to the firmware.

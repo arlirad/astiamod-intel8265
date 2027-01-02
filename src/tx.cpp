@@ -129,6 +129,35 @@ namespace astia::intel8265 {
         }
     } // namespace
 
+    bool tx_queue::prepare_invalid() {
+        if (!_invalid_host.empty())
+            return true;
+
+        if (!_dma.region(region_invalid, invalid_tfd_bytes, _invalid_host,
+                         _invalid_device))
+            return false;
+
+        static constexpr u8 bad_cmd[8] = {0x06, 0x0f, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00};
+
+        for (usz index = 0; index < invalid_tfd_bytes; ++index) {
+            _invalid_host[index] = bad_cmd[index];
+        }
+
+        return true;
+    }
+
+    void tx_queue::set_invalid_tfd(u8* tfd) const {
+        for (usz index = 0; index < tfd_bytes; ++index) {
+            tfd[index] = 0;
+        }
+
+        tfd[3] = 1;
+
+        put_le32(tfd + 4, static_cast<u32>(_invalid_device));
+        put_le16(tfd + 8, static_cast<u16>(((_invalid_device >> 32) & 0xf) |
+                                           (invalid_tfd_bytes << 4)));
+    }
+
     bool tx_queue::init_aux() {
         using logs = astia::log::context<"intel8265">;
 
@@ -154,9 +183,15 @@ namespace astia::intel8265 {
         if (!_dma.region(region_aux_data, slots * aux_slot_bytes, data_host, data_device))
             return false;
 
-        clear(tfd_host);
         clear(first_host);
         clear(data_host);
+
+        if (!prepare_invalid())
+            return false;
+
+        for (u32 index = 0; index < slots; ++index) {
+            set_invalid_tfd(tfd_host.data() + index * tfd_bytes);
+        }
 
         _aux_tfd_host     = tfd_host;
         _aux_first_host   = first_host;
@@ -187,7 +222,25 @@ namespace astia::intel8265 {
         return true;
     }
 
-    bool tx_queue::start_aux(u8 tid, bool aggregate, u8 fifo, u8 window) {
+    bool tx_queue::start_aux(u8, bool, u8, u8) {
+        if (_aux_tfd_host.empty() || _scd_base == 0)
+            return false;
+
+        if (!_link.grab_nic_access())
+            return false;
+
+        // Match iwl_trans_txq_enable_cfg(..., cfg = NULL): the mvm firmware
+        // SCD_QUEUE_CFG command programs the SCD state; the transport only
+        // resets its write pointer and rings the queue doorbell.
+        _aux_write_ptr = 0;
+
+        _link.write(hbus_targ_wrptr, aux_queue_id << 8);
+        _link.release_nic_access();
+
+        return true;
+    }
+
+    bool tx_queue::activate_aux(u8 fifo, u8 window) {
         if (_aux_tfd_host.empty() || _scd_base == 0)
             return false;
 
@@ -197,53 +250,23 @@ namespace astia::intel8265 {
         const u32 queue = aux_queue_id;
         const u32 base  = _scd_base;
 
-        _aux_write_ptr = 0;
-
-        // Deactivate the queue before reconfiguring it.
         _link.write_prph(scd_queue_status_bits(queue), 1u << scd_queue_stts_pos_act_en);
-
         _link.write_prph(scd_queue_chain_sel,
                          _link.read_prph(scd_queue_chain_sel) | (1u << queue));
-
-        u32 aggr = _link.read_prph(scd_aggr_sel);
-
-        if (aggregate) {
-            const u32 addr   = base + scd_trans_tbl_offset_queue(queue);
-            u32       table  = 0;
-            const u16 ra_tid = static_cast<u16>(tid);
-
-            (void) _link.read_mem(addr, &table, 1);
-
-            if ((queue & 1u) != 0)
-                table = (table & 0xffffu) | (static_cast<u32>(ra_tid) << 16);
-            else
-                table = (table & 0xffff0000u) | ra_tid;
-
-            (void) _link.write_mem(addr, &table, 1);
-
-            aggr |= 1u << queue;
-        }
-        else {
-            aggr &= ~(1u << queue);
-        }
-
-        _link.write_prph(scd_aggr_sel, aggr);
+        _link.write_prph(scd_aggr_sel, _link.read_prph(scd_aggr_sel) & ~(1u << queue));
         _link.write(hbus_targ_wrptr, queue << 8);
         _link.write_prph(scd_queue_rdptr(queue), 0);
 
         const u32 zero    = 0;
-        const u32 context = (window & 0x7fu) | ((window & 0x7fu) << 16);
+        const u32 context = (window & 0x7f) | ((window & 0x7f) << 16);
 
         (void) _link.write_mem(base + scd_context_queue_offset(queue), &zero, 1);
         (void) _link.write_mem(base + scd_context_queue_offset(queue) + 4, &context, 1);
-
         _link.write_prph(scd_queue_status_bits(queue),
                          (1u << scd_queue_stts_pos_active) |
                              (static_cast<u32>(fifo) << scd_queue_stts_pos_txf) |
                              (1u << scd_queue_stts_pos_wsl) | scd_queue_stts_mask);
-
         _link.write_prph(scd_en_ctrl, _link.read_prph(scd_en_ctrl) | (1u << queue));
-
         _link.release_nic_access();
 
         return true;
@@ -304,16 +327,33 @@ namespace astia::intel8265 {
         u8* tx = cmd + 4;
 
         put_le16(tx + 0, static_cast<u16>(tx_cmd_len));
-        // offload_assist[12:8] = MAC header length in 16-bit words.
-        put_le16(tx + 2, static_cast<u16>((hdr_len / 2) << 8));
 
-        u32 tx_flags = 0x00000008u | 0x00002000u; // ACK | SEQ_CTL
+        // Match iwl_mvm_tx_csum(): the MAC header length is always placed
+        // in offload_assist in 2-byte units (including the CCMP IV for
+        // hardware-encrypted frames).  A 2-byte pad after an unaligned
+        // header is signalled in offload_assist[13].
+        const u16 mh_len = static_cast<u16>(
+            hdr_len +
+            (((sec_ctl & 0x07u) == 0x02u || (sec_ctl & 0x07u) == 0x03u) ? 8u : 0u));
+        u16 offload_assist = static_cast<u16>((mh_len / 2) << 8);
+
+        if (hdr_len % 4 != 0)
+            offload_assist |= 1u << 13; // TX_CMD_OFFLD_PAD
+
+        put_le16(tx + 2, offload_assist);
+
+        const bool management = type == 0;
+        u32        tx_flags   = 0x00000008u | 0x00002000u; // ACK | SEQ_CTL
+
+        // iwl_mvm_bt_coex_tx_prio(): management frames on 2.4 GHz get BT
+        // priority 3 (TX_CMD_FLG_BT_PRIO bits 11..12 = 3).
+        if (management && (rate_n_flags & 0x200u) != 0)
+            tx_flags |= 0x00001800u;
 
         if (hdr_len % 4 != 0)
             tx_flags |= 1u << 20; // TX_CMD_FLG_MH_PAD
 
-        const bool management = type == 0;
-        const bool assoc_req  = management && (subtype == 0x00 || subtype == 0x02);
+        const bool assoc_req = management && (subtype == 0x00 || subtype == 0x02);
 
         put_le32(tx + 4, tx_flags);
         put_le32(tx + 12, rate_n_flags);
@@ -465,9 +505,7 @@ namespace astia::intel8265 {
         // Free the TFD the firmware finished with, like iwl_txq_free_tfd().
         u8* tfd = _tfd_host.data() + _read_ptr * tfd_bytes;
 
-        for (usz index = 0; index < tfd_bytes; ++index) {
-            tfd[index] = 0;
-        }
+        set_invalid_tfd(tfd);
 
         // Drop the byte-count entries of the reclaimed TFD.  iwlwifi leaves
         // a one in them rather than zeroing them.
@@ -489,6 +527,25 @@ namespace astia::intel8265 {
         // tracks its own read index and clears the byte-count entries.
     }
 
+    void tx_queue::reclaim_aux(u32 slot) {
+        if (_aux_tfd_host.empty() || slot >= slots)
+            return;
+
+        set_invalid_tfd(_aux_tfd_host.data() + slot * tfd_bytes);
+
+        const usz bc_index = aux_queue_id * bc_entries + slot;
+
+        _bc_host[bc_index * bc_entry_bytes]     = 1;
+        _bc_host[bc_index * bc_entry_bytes + 1] = 0;
+
+        if (slot < 64) {
+            const usz bc_dup = aux_queue_id * bc_entries + 256 + slot;
+
+            _bc_host[bc_dup * bc_entry_bytes]     = 1;
+            _bc_host[bc_dup * bc_entry_bytes + 1] = 0;
+        }
+    }
+
     bool tx_queue::init() {
         span<u8> tfd_host;
 
@@ -503,8 +560,14 @@ namespace astia::intel8265 {
                          _bc_device))
             return false;
 
-        clear(tfd_host);
         clear(bc_host);
+
+        if (!prepare_invalid())
+            return false;
+
+        for (u32 index = 0; index < slots; ++index) {
+            set_invalid_tfd(tfd_host.data() + index * tfd_bytes);
+        }
 
         if (!_dma.region(region_cmd, cmd_buffer_bytes, _cmd_host, _cmd_device))
             return false;
@@ -553,17 +616,33 @@ namespace astia::intel8265 {
 
         const u32 base = _scd_base;
 
+        // Reset context, TX status and translation data like
+        // iwl_pcie_tx_start().  The SCD SRAM survives firmware restarts and
+        // prior OS runs, so stale per-queue state must not leak into the
+        // runtime scheduler.
+        constexpr u32 clear_start  = scd_context_mem_lower_bound;
+        constexpr u32 clear_end    = scd_trans_tbl_offset_queue(31);
+        constexpr usz clear_dwords = (clear_end - clear_start) / 4;
+        u32           zeros[32]{};
+
+        for (usz cleared = 0; cleared < clear_dwords; cleared += 32) {
+            const usz remaining = clear_dwords - cleared;
+            const usz chunk     = remaining < 32 ? remaining : 32;
+
+            (void) _link.write_mem(base + clear_start + static_cast<u32>(cleared * 4),
+                                   zeros, chunk);
+        }
+
         _link.write_prph(scd_dram_base_addr, static_cast<u32>(_bc_device >> 10));
 
-        _link.write(hbus_targ_wrptr, 0);
-        _link.write_prph(scd_queue_rdptr(queue_id), 0);
-
-        // Deactivate the queue before reconfiguring it
-        // (iwl_scd_txq_set_inactive), with the scheduler disabled as
-        // iwl_trans_pcie_txq_enable does for the command queue.
+        // Match iwl_trans_pcie_txq_enable() for the command queue: disable
+        // the scheduler, deactivate the queue, program write/read pointers
+        // and context, then enable only this queue.
         _link.write_prph(scd_en_ctrl, 0);
         _link.write_prph(scd_queue_status_bits(queue_id),
                          1u << scd_queue_stts_pos_act_en);
+        _link.write(hbus_targ_wrptr, 0);
+        _link.write_prph(scd_queue_rdptr(queue_id), 0);
 
         const u32 context = (window_size & 0x7f) | ((frame_limit & 0x7f) << 16);
         const u32 credit  = 0;

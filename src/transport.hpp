@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/core/task.hpp>
 
 #include "platform.hpp"
 
@@ -45,27 +46,42 @@ namespace astia::intel8265 {
 
         // FH DMA: hand one chunk to the uCode-load channel and wait for it.
         void program_fh(u32 destination, u64 dma_address, u32 bytes);
-        bool wait_fh_tx(u32 timeout_us = 0);
 
         // uCode bring-up: arm the load interrupt, drop software RFKILL, then
         // wait for the ALIVE interrupt and read device DRAM.
         void enable_fw_load();
-        bool wait_alive(u32 timeout_us = 0);
         bool read_mem(u32 address, u32* out, usz dwords);
         bool write_mem(u32 address, const u32* values, usz dwords);
 
         // Bring-up steps.
+        bool apm_stop_master();
+
+#if defined(ASTIA_MODULE_ET_REL)
+        // Module call paths run inside coroutines, so long hardware polls
+        // suspend on the kernel timer instead of spinning the CPU.
+        core::task<bool> wait_fh_tx(u32 timeout_us = 0);
+        core::task<bool> wait_alive(u32 timeout_us = 0);
+        core::task<bool> prepare_card_hw();
+        core::task<bool> apm_init();
+        core::task<void> sw_reset();
+        core::task<bool> stop_fh_dma();
+#else
+        // Host unit tests drive the transport synchronously with a fake
+        // platform; keep the bounded busy-wait shaped API for them.
+        bool wait_fh_tx(u32 timeout_us = 0);
+        bool wait_alive(u32 timeout_us = 0);
         bool prepare_card_hw();
         bool apm_init();
-        bool apm_stop_master();
         void sw_reset();
-
-        // iwl_pcie_tx_stop_fh + iwl_pcie_rx_stop: stop every FH DMA channel
-        // and wait for the engines to report idle.
         bool stop_fh_dma();
+#endif
 
         private:
         bool set_hw_ready();
+#if defined(ASTIA_MODULE_ET_REL)
+        core::task<bool> poll_bits_mask_async(u32 offset, u32 bits, u32 mask,
+                                              u32 timeout_us);
+#endif
 
         platform& _hardware;
         bool      _nic_awake = false;

@@ -188,6 +188,7 @@ endif()
 # compiled as a kernel module object and linked into intel8265.km.
 set(ASTIAMOD_INTEL8265_HEADERS
         alive.hpp
+        delay.hpp
         dma.hpp
         dma_regions.hpp
         driver.hpp

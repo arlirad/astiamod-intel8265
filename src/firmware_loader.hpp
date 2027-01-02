@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/core/task.hpp>
 #include <astia/span.hpp>
 
 #include "firmware.hpp"
@@ -25,12 +26,21 @@ namespace astia::intel8265 {
         public:
         firmware_loader(transport& link, dma_allocator& dma) : _link(link), _dma(dma) {}
 
+#if defined(ASTIA_MODULE_ET_REL)
+        /// Upload one image.  Holds MAC access for the whole transfer.
+        core::task<bool> load(const firmware_image& image);
+
+        private:
+        core::task<bool> load_section(u32 destination, span<const u8> data);
+        core::task<bool> load_cpu(const firmware_image& image, u32 cpu, usz& first);
+#else
         /// Upload one image.  Holds MAC access for the whole transfer.
         bool load(const firmware_image& image);
 
         private:
         bool load_section(u32 destination, span<const u8> data);
         bool load_cpu(const firmware_image& image, u32 cpu, usz& first);
+#endif
 
         transport&     _link;
         dma_allocator& _dma;

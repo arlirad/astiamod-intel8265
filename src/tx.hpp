@@ -47,6 +47,9 @@ namespace astia::intel8265 {
         /// Release the TFD the firmware has finished with.
         void reclaim();
 
+        /// Replace an aux TFD and byte-count entry with the invalid sentinel.
+        void reclaim_aux(u32 slot);
+
         /// Diagnostic: log the TFD, command header and byte count of `slot`.
         void dump_slot(u32 slot) const;
 
@@ -62,14 +65,22 @@ namespace astia::intel8265 {
         static constexpr usz region_aux_tfd   = 7;
         static constexpr usz region_aux_first = 8;
         static constexpr usz region_aux_data  = 9;
+        static constexpr usz region_invalid   = 10;
 
         /// Allocate the aux queue ring and advertise it to the FH.
         bool init_aux();
+
+        bool prepare_invalid();
+        void set_invalid_tfd(u8* tfd) const;
 
         /// Program the aux queue's host-side scheduler state (SCD status,
         /// context, chain/aggregation bits and doorbell), matching
         /// iwl_trans_pcie_txq_enable().
         bool start_aux(u8 tid, bool aggregate, u8 fifo, u8 window);
+
+        /// Program the DQA queue's SCD state on the host side after the
+        /// firmware SCD_QUEUE_CFG command has installed the firmware mapping.
+        bool activate_aux(u8 fifo, u8 window);
 
         /// Deactivate the aux queue's host-side scheduler state.
         bool stop_aux();
@@ -89,22 +100,25 @@ namespace astia::intel8265 {
         }
 
         private:
-        transport&   _link;
-        dma_regions& _dma;
-        u32          _write_ptr       = 0;
-        u32          _read_ptr        = 0;
-        u32          _scd_base        = 0;
-        u32          _scd_base_before = 0;
-        span<u8>     _tfd_host;
-        span<u8>     _bc_host;
-        u64          _bc_device = 0;
-        span<u8>     _cmd_host;
-        u64          _cmd_device = 0;
-        span<u8>     _aux_tfd_host;
-        span<u8>     _aux_first_host;
-        span<u8>     _aux_data_host;
-        u64          _aux_first_device = 0;
-        u64          _aux_data_device  = 0;
-        u32          _aux_write_ptr    = 0;
+        transport&           _link;
+        dma_regions&         _dma;
+        u32                  _write_ptr       = 0;
+        u32                  _read_ptr        = 0;
+        u32                  _scd_base        = 0;
+        u32                  _scd_base_before = 0;
+        span<u8>             _tfd_host;
+        span<u8>             _bc_host;
+        u64                  _bc_device = 0;
+        span<u8>             _cmd_host;
+        u64                  _cmd_device = 0;
+        span<u8>             _aux_tfd_host;
+        span<u8>             _aux_first_host;
+        span<u8>             _aux_data_host;
+        u64                  _aux_first_device = 0;
+        u64                  _aux_data_device  = 0;
+        u32                  _aux_write_ptr    = 0;
+        span<u8>             _invalid_host;
+        u64                  _invalid_device   = 0;
+        static constexpr usz invalid_tfd_bytes = 8;
     };
 } // namespace astia::intel8265
