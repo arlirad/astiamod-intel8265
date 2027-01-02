@@ -9,18 +9,20 @@ namespace astia::intel8265 {
      */
 
     // Control and status registers.
-    inline constexpr u32 csr_hw_if_config      = 0x000;
-    inline constexpr u32 csr_reset             = 0x020;
-    inline constexpr u32 csr_gp_cntrl          = 0x024;
-    inline constexpr u32 csr_hw_rev            = 0x028;
-    inline constexpr u32 csr_eeprom_reg        = 0x02c;
-    inline constexpr u32 csr_eeprom_gp         = 0x030;
-    inline constexpr u32 csr_otp_gp            = 0x034;
-    inline constexpr u32 csr_gio               = 0x03c;
-    inline constexpr u32 csr_mbox_set          = 0x088;
-    inline constexpr u32 csr_gio_chicken_bits  = 0x100;
-    inline constexpr u32 csr_dbg_hpet_mem      = 0x240;
-    inline constexpr u32 csr_dbg_link_pwr_mgmt = 0x250;
+    inline constexpr u32 csr_hw_if_config        = 0x000;
+    inline constexpr u32 csr_reset               = 0x020;
+    inline constexpr u32 csr_gp_cntrl            = 0x024;
+    inline constexpr u32 csr_hw_rev              = 0x028;
+    inline constexpr u32 csr_eeprom_reg          = 0x02c;
+    inline constexpr u32 csr_eeprom_gp           = 0x030;
+    inline constexpr u32 csr_otp_gp              = 0x034;
+    inline constexpr u32 csr_gio                 = 0x03c;
+    inline constexpr u32 csr_mbox_set            = 0x088;
+    inline constexpr u32 csr_gio_chicken_bits    = 0x100;
+    inline constexpr u32 csr_dbg_hpet_mem        = 0x240;
+    inline constexpr u32 csr_dbg_link_pwr_mgmt   = 0x250;
+    inline constexpr u32 csr_mac_shadow_reg_ctrl = 0x0a8;
+    inline constexpr u32 mac_shadow_reg_enable   = 0x800fffff;
 
     // Indirect (peripheral) access registers.
     inline constexpr u32 hbus_targ_prph_waddr = 0x444;
@@ -78,7 +80,7 @@ namespace astia::intel8265 {
     inline constexpr u32 nic_access_timeout_us     = 15000;
     inline constexpr u32 nic_ready_timeout_us      = 25000;
     inline constexpr u32 master_disable_timeout_us = 100;
-    inline constexpr u32 fh_tx_timeout_us          = 500000;
+    inline constexpr u32 fh_tx_timeout_us          = 5000000;
 
     // Flow-handler (FH) DMA registers, BAR0 offsets (iwl-fh.h).
     inline constexpr u32 fh_mem_lower_bound   = 0x1000;
@@ -171,6 +173,7 @@ namespace astia::intel8265 {
     inline constexpr u32 scd_txfact          = 0xa02c10;
     inline constexpr u32 scd_active          = 0xa02c14;
     inline constexpr u32 scd_aggr_sel        = 0xa02e48;
+    inline constexpr u32 scd_chainext_en     = 0xa02e44;
     inline constexpr u32 scd_en_ctrl         = 0xa02e54;
     inline constexpr u32 scd_queue_chain_sel = 0xa02ce8;
 

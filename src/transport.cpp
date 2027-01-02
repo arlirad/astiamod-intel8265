@@ -1,5 +1,11 @@
 #include "transport.hpp"
 
+#if defined(ASTIA_MODULE_ET_REL)
+#include <astia/arch/timer.hpp>
+
+#include "delay.hpp"
+#endif
+
 #include "registers.hpp"
 
 namespace astia::intel8265 {
@@ -94,6 +100,90 @@ namespace astia::intel8265 {
                                                         fh_tx_config_cirq_host_endtfd);
     }
 
+#if defined(ASTIA_MODULE_ET_REL)
+    namespace {
+        constexpr u64 poll_interval_ns = static_cast<u64>(poll_interval_us) * 1000ull;
+
+        bool deadline_reached(u64 start, u64 timeout_ns, u64& fallback_elapsed) {
+            if (start != 0) {
+                const u64 now = astia::arch::timer_ns();
+                if (now != 0)
+                    return now - start >= timeout_ns;
+            }
+
+            fallback_elapsed += poll_interval_ns;
+
+            return fallback_elapsed >= timeout_ns;
+        }
+    } // namespace
+
+    astia::core::task<bool> transport::poll_bits_mask_async(u32 offset, u32 bits,
+                                                            u32 mask, u32 timeout_us) {
+        const u64 timeout_ns = static_cast<u64>(timeout_us) * 1000ull;
+        const u64 start      = astia::arch::timer_ns();
+        u64       elapsed    = 0;
+
+        while (true) {
+            if ((read(offset) & mask) == (bits & mask))
+                co_return true;
+
+            if (timeout_us == 0 || deadline_reached(start, timeout_ns, elapsed))
+                co_return false;
+
+            co_await astia::core::delay(poll_interval_ns);
+        }
+    }
+
+    astia::core::task<bool> transport::wait_fh_tx(u32 timeout_us) {
+        const u32 timeout    = timeout_us != 0 ? timeout_us : fh_tx_timeout_us;
+        const u64 timeout_ns = static_cast<u64>(timeout) * 1000ull;
+        const u64 start      = astia::arch::timer_ns();
+        u64       elapsed    = 0;
+
+        while (true) {
+            const u32 status = read(csr_fh_int_status);
+
+            if ((status & fh_int_tx_mask) != 0) {
+                write(csr_fh_int_status, fh_int_tx_mask);
+
+                co_return true;
+            }
+
+            if (deadline_reached(start, timeout_ns, elapsed))
+                co_return false;
+
+            co_await astia::core::delay(poll_interval_ns);
+        }
+    }
+
+    void transport::enable_fw_load() {
+        write(csr_int_mask, csr_int_bit_fh_tx | csr_int_bit_alive);
+        write(csr_ucode_drv_gp1_clr, ucode_sw_bit_rfkill);
+        write(csr_ucode_drv_gp1_clr, ucode_sw_bit_rfkill);
+    }
+
+    astia::core::task<bool> transport::wait_alive(u32 timeout_us) {
+        const u32 timeout    = timeout_us != 0 ? timeout_us : alive_timeout_us;
+        const u64 timeout_ns = static_cast<u64>(timeout) * 1000ull;
+        const u64 start      = astia::arch::timer_ns();
+        u64       elapsed    = 0;
+
+        while (true) {
+            const u32 status = read(csr_int);
+
+            if ((status & csr_int_bit_alive) != 0) {
+                write(csr_int, csr_int_bit_alive);
+
+                co_return true;
+            }
+
+            if (deadline_reached(start, timeout_ns, elapsed))
+                co_return false;
+
+            co_await astia::core::delay(poll_interval_ns);
+        }
+    }
+#else
     bool transport::wait_fh_tx(u32 timeout_us) {
         const u32 timeout = timeout_us != 0 ? timeout_us : fh_tx_timeout_us;
 
@@ -137,6 +227,7 @@ namespace astia::intel8265 {
             _hardware.udelay(poll_interval_us);
         }
     }
+#endif
 
     bool transport::read_mem(u32 address, u32* out, usz dwords) {
         if (!_nic_awake || out == nullptr)
@@ -175,6 +266,120 @@ namespace astia::intel8265 {
         return true;
     }
 
+#if defined(ASTIA_MODULE_ET_REL)
+    astia::core::task<bool> transport::prepare_card_hw() {
+        if (set_hw_ready())
+            co_return true;
+
+        set_bits(csr_dbg_link_pwr_mgmt, link_pwr_mgmt_disabled);
+        co_await astia::core::delay(1'000'000);
+
+        for (u32 attempt = 0; attempt < 10; ++attempt) {
+            set_bits(csr_hw_if_config, hw_if_config_wake_me);
+
+            const u64 start   = astia::arch::timer_ns();
+            u64       elapsed = 0;
+
+            while (true) {
+                if (set_hw_ready())
+                    co_return true;
+
+                if (deadline_reached(start, 150'000'000ull, elapsed))
+                    break;
+
+                co_await astia::core::delay(200'000);
+            }
+
+            co_await astia::core::delay(25'000'000);
+        }
+
+        co_return false;
+    }
+
+    astia::core::task<bool> transport::apm_init() {
+        // The 8265 is the 8000 family: no L0S exit timer workaround, no PLL
+        // configuration, and no APMG block (apmg_not_supported).
+        set_bits(csr_gio_chicken_bits, gio_chicken_l1a_no_l0s_rx);
+        set_bits(csr_dbg_hpet_mem, dbg_hpet_mem_val);
+        set_bits(csr_hw_if_config, hw_if_config_hap_wake);
+
+        // iwl_pcie_nic_config: program the SKU/radio fields of
+        // CSR_HW_IF_CONFIG_REG from the hardware revision and the radio
+        // configuration.  The uCode reads them to identify the PHY.
+        {
+            const u32 hw_rev = read(csr_hw_rev);
+            const u32 radio  = radio_cfg_phy_config;
+            u32       value  = read(csr_hw_if_config);
+
+            value &=
+                ~(hw_if_config_mac_dash | hw_if_config_mac_step | hw_if_config_mac_si |
+                  hw_if_config_radio_si | hw_if_config_phy_type | hw_if_config_phy_dash |
+                  hw_if_config_phy_step);
+            value |= (hw_rev & 0x3) | (((hw_rev >> 2) & 0x3) << 2);
+            value |= ((radio & 0x3) << 10) | (((radio >> 4) & 0x3) << 12) |
+                     (((radio >> 2) & 0x3) << 14);
+
+            write(csr_hw_if_config, value);
+        }
+
+        // apm_config: L0S is unstable on these devices, always disable it.
+        set_bits(csr_gio, gio_l0s_disabled);
+
+        // activate_nic: D0U -> D0A, then wait for the MAC clock.
+        set_bits(csr_gp_cntrl, gp_cntrl_init_done);
+        _hardware.udelay(2);
+
+        co_return (co_await poll_bits_mask_async(csr_gp_cntrl, gp_cntrl_mac_clock_ready,
+                                                 gp_cntrl_mac_clock_ready,
+                                                 nic_ready_timeout_us))
+            .value_or(false);
+    }
+
+    bool transport::apm_stop_master() {
+        set_bits(csr_reset, reset_stop_master);
+
+        return poll_bits(csr_reset, reset_master_disabled, master_disable_timeout_us);
+    }
+
+    astia::core::task<void> transport::sw_reset() {
+        set_bits(csr_reset, reset_sw_reset);
+        co_await astia::core::delay(5'000'000);
+
+        co_return astia::error_t::enone;
+    }
+
+    astia::core::task<bool> transport::stop_fh_dma() {
+        if (!grab_nic_access())
+            co_return false;
+
+        // iwl_pcie_tx_stop_fh: turn off every Tx DMA channel, then wait
+        // until all of them report idle.
+        u32 idle_mask = 0;
+
+        for (u32 channel = 0; channel < fh_tcsr_chnl_num; ++channel) {
+            write(fh_tcsr_chnl_tx_config(channel), 0);
+
+            idle_mask |= fh_tssr_tx_status_msk_chnl_idle(channel);
+        }
+
+        const bool tx_idle = (co_await poll_bits_mask_async(fh_tssr_tx_status_reg,
+                                                            idle_mask, idle_mask, 5000))
+                                 .value_or(false);
+
+        // iwl_pcie_rx_stop: clearing the channel config turns off Rx DMA.
+        write(fh_mem_rcsr_chnl0_config, 0);
+
+        const bool rx_idle =
+            (co_await poll_bits_mask_async(fh_mem_rssr_rx_status_reg,
+                                           fh_rssr_chnl0_rx_status_chnl_idle,
+                                           fh_rssr_chnl0_rx_status_chnl_idle, 1000))
+                .value_or(false);
+
+        release_nic_access();
+
+        co_return tx_idle&& rx_idle;
+    }
+#else
     bool transport::prepare_card_hw() {
         if (set_hw_ready())
             return true;
@@ -272,4 +477,5 @@ namespace astia::intel8265 {
 
         return tx_idle && rx_idle;
     }
+#endif
 } // namespace astia::intel8265

@@ -3,7 +3,7 @@
 #include <astia/common.hpp>
 
 namespace astia::intel8265 {
-    inline constexpr usz scan_bss_max  = 32;
+    inline constexpr usz scan_bss_max  = 64;
     inline constexpr usz scan_ssid_max = 32;
 
     /// One access point discovered from REPLY_RX_MPDU (0xc1) management
