@@ -110,8 +110,8 @@ namespace astia::intel8265 {
         driver instance;
     } // namespace
 
-    void pcie_platform::attach(astia::hw::pci_mmio_region& bar) {
-        _base = reinterpret_cast<volatile astia::u8*>(bar.base());
+    void pcie_platform::attach(astia::hw::mmio_mapping& bar) {
+        _base = static_cast<volatile astia::u8*>(bar.base());
     }
 
     astia::u32 pcie_platform::read32(astia::u32 offset) {
@@ -1690,23 +1690,25 @@ namespace astia::intel8265 {
         _bus_master = true;
         _pci        = stable;
 
-        if (!_bar.acquire(*stable, 0)) {
+        auto mapping = stable->bars[0].map();
+        if (!mapping) {
             detach();
 
             co_return -EIO;
         }
 
+        _bar = static_cast<astia::hw::mmio_mapping&&>(mapping.value);
+
         _platform.attach(_bar);
 
         const astia::hw::pci_bar& bar = stable->bars[0];
 
-        logs::info("bar0 present=%d io=%d addr=%llx size=%llx mapped=%llx "
+        logs::info("bar0 present=%d io=%d addr=%llx size=%llx "
                    "region_base=%llx region_len=%llx",
                    bar.present ? 1 : 0, bar.io ? 1 : 0,
                    static_cast<unsigned long long>(bar.address),
                    static_cast<unsigned long long>(bar.size),
-                   static_cast<unsigned long long>(bar.mapped),
-                   static_cast<unsigned long long>(_bar.base()),
+                   reinterpret_cast<unsigned long long>(_bar.base()),
                    static_cast<unsigned long long>(_bar.length()));
         logs::info("bar0 pci_command=%x bus_master=%d hw_if_enable=%d",
                    static_cast<unsigned>(stable->command),

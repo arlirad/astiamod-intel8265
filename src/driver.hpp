@@ -21,7 +21,7 @@ namespace astia::intel8265 {
     /// BAR0 window plus the arch timer for the transport.
     class pcie_platform final : public platform {
         public:
-        void attach(astia::hw::pci_mmio_region& bar);
+        void attach(astia::hw::mmio_mapping& bar);
 
         astia::u32 read32(astia::u32 offset) override;
         void       write32(astia::u32 offset, astia::u32 value) override;
@@ -127,27 +127,27 @@ namespace astia::intel8265 {
         bool write_nvm(u16 section, u16 offset, span<const u8> data, u16& status);
         bool read_nvm_section(u16 section, span<u8> out, u32& total);
 
-        astia::hw::pci_mmio_region _bar;
-        astia::hw::pci_device*     _pci        = nullptr;
-        bool                       _bus_master = false;
-        pcie_platform              _platform;
-        shared_mem_cfg             _shared_mem;
-        transport                  _link{_platform};
-        astia::mm::dma_buffer      _keep_warm;
-        astia::mm::dma_buffer      _rx_scratch;
-        astia::mm::dma_buffer      _nvm_data;
-        kernel_dma_regions         _rx_dma;
-        rx_queue                   _rx{_link, _rx_dma};
-        tx_queue                   _tx{_link, _rx_dma};
-        scan_table                 _scan;
-        u8                         _mac[6]{};
-        scan_bss                   _current{};
-        bool                       _associated = false;
-        bool                       _connected  = false;
-        u8                         _eapol_frames[4][ASTIA_WIFI_EAPOL_MAX]{};
-        u16                        _eapol_sizes[4]{};
-        u8                         _eapol_head  = 0;
-        u8                         _eapol_count = 0;
+        astia::hw::mmio_mapping _bar;
+        astia::hw::pci_device*  _pci        = nullptr;
+        bool                    _bus_master = false;
+        pcie_platform           _platform;
+        shared_mem_cfg          _shared_mem;
+        transport               _link{_platform};
+        astia::mm::dma_buffer   _keep_warm;
+        astia::mm::dma_buffer   _rx_scratch;
+        astia::mm::dma_buffer   _nvm_data;
+        kernel_dma_regions      _rx_dma;
+        rx_queue                _rx{_link, _rx_dma};
+        tx_queue                _tx{_link, _rx_dma};
+        scan_table              _scan;
+        u8                      _mac[6]{};
+        scan_bss                _current{};
+        bool                    _associated = false;
+        bool                    _connected  = false;
+        u8                      _eapol_frames[4][ASTIA_WIFI_EAPOL_MAX]{};
+        u16                     _eapol_sizes[4]{};
+        u8                      _eapol_head  = 0;
+        u8                      _eapol_count = 0;
 
         // Station data plane: the netdev is an Ethernet link above the
         // 802.11 station, with CCMP offloaded to the firmware.
